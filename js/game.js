@@ -1,5 +1,5 @@
 /* ============================================================================
-           HIGH STAKES BS: CYBER-LEAGUE MANAGER (v0.8)
+           HIGH STAKES BS: CYBER-LEAGUE MANAGER (v0.9a)
            2-Lane MOBA Tactical Esports Management & Fraud Detection Engine
         ============================================================================ */
 
@@ -186,84 +186,203 @@
         // --- STRATEGY CARDS (STANDARD + ILLEGAL BLACK MARKET) ---
         const STANDARD_CARDS = [
             {
-                id: 'overclock',
-                name: 'Overclock Adrenaline',
+                id: 'med_run',
+                name: 'Med-Run Retreat',
                 isIllegal: false,
                 cost: 4000,
-                desc: '+30% Movement & Fire Speed for entire squad for 7s.',
+                desc: 'Orders selected unit (or lowest-HP ally) to sprint to nearest active Nano-Med Station.',
                 play: (st) => {
-                    st.buffs.overclock = Math.max(st.buffs.overclock, 7.0);
-                    addBattleLog('STRATEGY', 'Overclock Adrenaline active (+30% SPD/Fire Rate for 7s).', 'text-cyan-300');
+                    let runner = (st.selectedAllyIdx !== -1 && st.allies[st.selectedAllyIdx] && st.allies[st.selectedAllyIdx].hp > 0)
+                        ? st.allies[st.selectedAllyIdx]
+                        : null;
+                    if (!runner) {
+                        const living = st.allies.filter(a => a.hp > 0);
+                        living.sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp));
+                        runner = living[0] || null;
+                    }
+                    const activeMeds = st.medStations.filter(m => m.active);
+                    if (runner && activeMeds.length > 0) {
+                        let bestMed = activeMeds[0];
+                        let bestDist = 999;
+                        activeMeds.forEach(m => {
+                            const d = Math.hypot(m.x - runner.x, m.y - runner.y);
+                            if (d < bestDist) { bestDist = d; bestMed = m; }
+                        });
+                        runner.targetX = bestMed.x;
+                        runner.targetY = bestMed.y;
+                        runner.focusEnemyIdx = null;
+                        runner.focusTowerId = null;
+                        runner.speedBoostTimer = Math.max(runner.speedBoostTimer, 3.5);
+                        spawnFloatingText(runner.x, runner.y - 0.035, 'MED RUN!', '#34d399');
+                        addBattleLog('SHOT-CALL', `${runner.name} sprinting to nearest Nano-Med Station!`, 'text-emerald-300');
+                    } else if (runner) {
+                        runner.targetX = 0.09;
+                        runner.targetY = runner.assignedLane === 'TOP' ? 0.22 : 0.78;
+                        runner.focusEnemyIdx = null;
+                        runner.focusTowerId = null;
+                        runner.speedBoostTimer = Math.max(runner.speedBoostTimer, 3.0);
+                        addBattleLog('SHOT-CALL', `No active Med Station—${runner.name} falling back to base!`, 'text-amber-300');
+                    }
                 }
             },
             {
-                id: 'nanorepair',
-                name: 'Nano-Repair Surge',
+                id: 'core_rush',
+                name: 'All-In Core Rush',
                 isIllegal: false,
-                cost: 4500,
-                desc: 'Restores +195 HP to all living squad members immediately.',
+                cost: 5200,
+                desc: 'All 4 allies ignore lanes & sprint to focus the weakest Rival Tower or exposed Core (7s).',
                 play: (st) => {
+                    st.directives.coreRush = 7.0;
+                    st.directives.splitPush = 0;
+                    st.directives.baitKite = 0;
+                    st.directives.daemonContest = 0;
+                    const rivalTowers = st.towers.filter(t => t.team === -1 && t.hp > 0).sort((a, b) => a.hp - b.hp);
+                    const rivalCore = st.cores.find(c => c.team === -1 && c.hp > 0 && isCoreExposed(-1));
+                    const targetObj = rivalTowers[0] || rivalCore;
                     st.allies.forEach(a => {
                         if (a.hp > 0) {
-                            a.hp = Math.min(a.maxHp, a.hp + 195);
-                            spawnFloatingText(a.x, a.y - 0.03, '+195', '#34d399');
+                            a.targetX = null;
+                            a.targetY = null;
+                            a.focusEnemyIdx = null;
+                            a.focusTowerId = targetObj ? targetObj.id : null;
+                            a.speedBoostTimer = Math.max(a.speedBoostTimer, 2.5);
                         }
                     });
-                    addBattleLog('STRATEGY', 'Nano-Repair Surge healed active squad for +195 HP.', 'text-emerald-300');
+                    addBattleLog('SHOT-CALL', `ALL-IN CORE RUSH! Squad rushing ${targetObj ? targetObj.code : 'Rival Base'}!`, 'text-cyan-300');
                 }
             },
             {
-                id: 'killbox',
-                name: 'Kill-Box Focus',
-                isIllegal: false,
-                cost: 5000,
-                desc: '+35% Weapon Damage & +25% Crit Chance for 7s.',
-                play: (st) => {
-                    st.buffs.killbox = Math.max(st.buffs.killbox, 7.0);
-                    addBattleLog('STRATEGY', 'Kill-Box Focus engaged (+35% DMG & Crit for 7s).', 'text-amber-300');
-                }
-            },
-            {
-                id: 'electrolyte',
-                name: 'Electrolyte Boost',
-                isIllegal: false,
-                cost: 4000,
-                desc: 'Clears -30% Tiredness across your active squad instantly.',
-                play: (st) => {
-                    st.allies.forEach(a => {
-                        a.tiredness = Math.max(0, a.tiredness - 30);
-                        recalcAllyStats(a);
-                    });
-                    addBattleLog('STRATEGY', 'Electrolyte Boost reduced squad Tiredness by 30%.', 'text-cyan-300');
-                }
-            },
-            {
-                id: 'emp_pulse',
-                name: 'Arena EMP Pulse',
-                isIllegal: false,
-                cost: 5500,
-                desc: 'Deals 65 EMP DMG and slows all enemies by 40% for 4.5s.',
-                play: (st) => {
-                    st.enemies.forEach(e => {
-                        if (e.hp > 0) {
-                            e.hp = Math.max(0, e.hp - 65);
-                            e.slowTimer = Math.max(e.slowTimer, 4.5);
-                            spawnFloatingText(e.x, e.y - 0.03, '-65 EMP', '#38bdf8');
-                            if (e.hp <= 0) handleUnitDowned(e, false);
-                        }
-                    });
-                    addBattleLog('STRATEGY', 'Arena EMP Pulse shocked & slowed all enemies!', 'text-sky-300');
-                }
-            },
-            {
-                id: 'holo_smoke',
-                name: 'Holo-Smoke Veil',
+                id: 'focus_carry',
+                name: 'Focus The Carry',
                 isIllegal: false,
                 cost: 4800,
-                desc: 'Grants 55% Evasion to all allies for 6s.',
+                desc: 'Locks all 4 allies onto the highest-damage rival unit until eliminated.',
                 play: (st) => {
-                    st.buffs.smoke = Math.max(st.buffs.smoke, 6.0);
-                    addBattleLog('STRATEGY', 'Holo-Smoke Veil deployed (55% Evasion for 6s).', 'text-indigo-300');
+                    const livingEnemies = st.enemies.filter(e => e.hp > 0).sort((a, b) => b.dmg - a.dmg);
+                    const carry = livingEnemies[0];
+                    if (carry) {
+                        st.inspectedEnemyIdx = carry.idx;
+                        st.allies.forEach(a => {
+                            if (a.hp > 0) {
+                                a.targetX = null;
+                                a.targetY = null;
+                                a.focusTowerId = null;
+                                a.focusEnemyIdx = carry.idx;
+                            }
+                        });
+                        spawnFloatingText(carry.x, carry.y - 0.04, 'TARGET LOCKED!', '#fb7185');
+                        addBattleLog('SHOT-CALL', `FOCUS THE CARRY! All allies locked onto ${carry.code} (${carry.cls})!`, 'text-rose-300');
+                    } else {
+                        addBattleLog('SHOT-CALL', 'No living rival heroes to lock—pushing lanes!', 'text-slate-300');
+                    }
+                }
+            },
+            {
+                id: 'split_push',
+                name: '1-3-1 Split Push',
+                isIllegal: false,
+                cost: 4600,
+                desc: 'Sends your Striker solo to the opposite lane tower while the other 3 group main lane (8s).',
+                play: (st) => {
+                    st.directives.splitPush = 8.0;
+                    st.directives.coreRush = 0;
+                    st.directives.baitKite = 0;
+                    st.directives.daemonContest = 0;
+                    const striker = st.allies.find(a => a.hp > 0 && a.cls === 'Striker') || st.allies.find(a => a.hp > 0);
+                    const splitLane = striker ? (striker.assignedLane === 'TOP' ? 'BOT' : 'TOP') : 'BOT';
+                    const mainLane = splitLane === 'TOP' ? 'BOT' : 'TOP';
+                    const splitTower = st.towers.find(t => t.team === -1 && t.hp > 0 && t.lane === splitLane) || st.towers.find(t => t.team === -1 && t.hp > 0);
+                    const mainTower = st.towers.find(t => t.team === -1 && t.hp > 0 && t.lane === mainLane) || splitTower;
+
+                    st.allies.forEach(a => {
+                        if (a.hp <= 0) return;
+                        a.targetX = null;
+                        a.targetY = null;
+                        a.focusEnemyIdx = null;
+                        if (striker && a.idx === striker.idx) {
+                            a.assignedLane = splitLane;
+                            a.focusTowerId = splitTower ? splitTower.id : null;
+                            a.speedBoostTimer = Math.max(a.speedBoostTimer, 3.0);
+                        } else {
+                            a.assignedLane = mainLane;
+                            a.focusTowerId = mainTower ? mainTower.id : null;
+                        }
+                    });
+                    addBattleLog('SHOT-CALL', `1-3-1 SPLIT PUSH! ${striker ? striker.name : 'Flanker'} splitting ${splitLane}, 3 grouping ${mainLane}!`, 'text-amber-300');
+                }
+            },
+            {
+                id: 'bridge_rotate',
+                name: 'Bridge Rotate',
+                isIllegal: false,
+                cost: 4200,
+                desc: 'Orders all 4 players to cross center bridges & swap lanes (Top ↔ Bot) with a speed burst.',
+                play: (st) => {
+                    st.directives.coreRush = 0;
+                    st.directives.splitPush = 0;
+                    st.directives.baitKite = 0;
+                    st.directives.daemonContest = 0;
+                    st.allies.forEach((a, idx) => {
+                        if (a.hp <= 0) return;
+                        const newLane = a.assignedLane === 'TOP' ? 'BOT' : 'TOP';
+                        a.assignedLane = newLane;
+                        a.focusEnemyIdx = null;
+                        a.focusTowerId = null;
+                        a.targetX = 0.50 + ((idx % 2 === 0) ? -0.04 : 0.04);
+                        a.targetY = newLane === 'TOP' ? 0.23 : 0.77;
+                        a.speedBoostTimer = Math.max(a.speedBoostTimer, 3.0);
+                    });
+                    addBattleLog('SHOT-CALL', 'BRIDGE ROTATE! Squad swapping lanes across center bridges!', 'text-sky-300');
+                }
+            },
+            {
+                id: 'bait_kite',
+                name: 'Bait & Kite',
+                isIllegal: false,
+                cost: 4500,
+                desc: 'Pulls all 4 units back toward your Siege Towers while firing at pursuing enemies (6s).',
+                play: (st) => {
+                    st.directives.baitKite = 6.0;
+                    st.directives.coreRush = 0;
+                    st.directives.splitPush = 0;
+                    st.directives.daemonContest = 0;
+                    st.allies.forEach(a => {
+                        if (a.hp <= 0) return;
+                        a.targetX = null;
+                        a.targetY = null;
+                        a.focusEnemyIdx = null;
+                        a.focusTowerId = null;
+                        a.speedBoostTimer = Math.max(a.speedBoostTimer, 2.5);
+                    });
+                    addBattleLog('SHOT-CALL', 'BAIT & KITE! Squad kiting backward into allied turret range!', 'text-indigo-300');
+                }
+            },
+            {
+                id: 'daemon_contest',
+                name: 'Daemon Contest',
+                isIllegal: false,
+                cost: 5000,
+                desc: 'Rallies all 4 players to the center intersection to contest & burn Overlord Daemon.',
+                play: (st) => {
+                    st.directives.daemonContest = 8.0;
+                    st.directives.coreRush = 0;
+                    st.directives.splitPush = 0;
+                    st.directives.baitKite = 0;
+                    st.allies.forEach((a, idx) => {
+                        if (a.hp <= 0) return;
+                        a.focusEnemyIdx = null;
+                        if (st.daemonBoss && st.daemonBoss.hp > 0) {
+                            a.focusTowerId = st.daemonBoss.id;
+                            a.targetX = null;
+                            a.targetY = null;
+                        } else {
+                            a.focusTowerId = null;
+                            a.targetX = 0.48 + (idx % 2) * 0.04;
+                            a.targetY = 0.46 + Math.floor(idx / 2) * 0.08;
+                        }
+                        a.speedBoostTimer = Math.max(a.speedBoostTimer, 2.5);
+                    });
+                    addBattleLog('SHOT-CALL', 'DAEMON CONTEST! Entire squad converging on center boss pit!', 'text-purple-300');
                 }
             }
         ];
@@ -415,7 +534,7 @@
             marketPool: [],
             scoutingMarketIdx: null,
             scoutingRosterIdx: 0,
-            deck: ['overclock', 'nanorepair', 'killbox', 'electrolyte'],
+            deck: ['core_rush', 'focus_carry', 'med_run', 'bridge_rotate'],
             drawPile: [],
             discardPile: [],
             hand: [],
@@ -432,6 +551,10 @@
             scoreEnemy: 0,
             selectedAllyIdx: -1, // -1 = entire squad
             inspectedEnemyIdx: 0,
+            moveOrderCd: 0,
+            targetOrderCd: 0,
+            stanceOrderCd: 0,
+            directives: { coreRush: 0, splitPush: 0, baitKite: 0, daemonContest: 0 },
             suspicion: 0,
             heartbeatTimer: 0,
             laserSoundTimer: 0,
@@ -502,7 +625,7 @@
             state.nextMatchEnemyBoost = 0;
             state.nextMatchAllyDmgBonus = 0;
             state.passives = { regen_clk: 0, bio_gel: 0, bounty_net: 0, obfuscator: 0 };
-            state.deck = ['overclock', 'nanorepair', 'killbox', 'electrolyte'];
+            state.deck = ['core_rush', 'focus_carry', 'med_run', 'bridge_rotate'];
             state.drawPile = [];
             state.discardPile = [];
             state.hand = [];
@@ -633,6 +756,10 @@
             state.scoreEnemy = 0;
             state.selectedAllyIdx = -1;
             state.inspectedEnemyIdx = 0;
+            state.moveOrderCd = 0;
+            state.targetOrderCd = 0;
+            state.stanceOrderCd = 0;
+            state.directives = { coreRush: 0, splitPush: 0, baitKite: 0, daemonContest: 0 };
             state.suspicion = 0;
             state.heartbeatTimer = 0;
             state.laserSoundTimer = 0;
@@ -768,7 +895,7 @@
             state.nextMatchAllyDmgBonus = 0;
 
             if (!Array.isArray(state.deck) || state.deck.length === 0) {
-                state.deck = ['overclock', 'nanorepair', 'killbox', 'electrolyte'];
+                state.deck = ['core_rush', 'focus_carry', 'med_run', 'bridge_rotate'];
             }
             state.drawPile = [...state.deck];
             shuffleArray(state.drawPile);
@@ -840,7 +967,7 @@
         function drawCardIntoHand() {
             if (state.hand.length >= 3) return false;
             if (!Array.isArray(state.deck) || state.deck.length === 0) {
-                state.deck = ['overclock', 'nanorepair', 'killbox', 'electrolyte'];
+                state.deck = ['core_rush', 'focus_carry', 'med_run', 'bridge_rotate'];
             }
             if (!Array.isArray(state.drawPile) || state.drawPile.length === 0) {
                 if (Array.isArray(state.discardPile) && state.discardPile.length > 0) {
@@ -1091,10 +1218,16 @@
 
             if (state.laserSoundTimer > 0) state.laserSoundTimer -= dt;
 
-            // Decay active card buffs
+            // Decay active card buffs, command directives & manual cooldowns
             Object.keys(state.buffs).forEach(k => {
                 if (state.buffs[k] > 0) state.buffs[k] = Math.max(0, state.buffs[k] - dt);
             });
+            Object.keys(state.directives).forEach(k => {
+                if (state.directives[k] > 0) state.directives[k] = Math.max(0, state.directives[k] - dt);
+            });
+            if (state.moveOrderCd > 0) state.moveOrderCd = Math.max(0, state.moveOrderCd - dt);
+            if (state.targetOrderCd > 0) state.targetOrderCd = Math.max(0, state.targetOrderCd - dt);
+            if (state.stanceOrderCd > 0) state.stanceOrderCd = Math.max(0, state.stanceOrderCd - dt);
 
             // Decay Railgun beams & Floating Combat Texts
             for (let i = state.railgunBeams.length - 1; i >= 0; i--) {
@@ -1387,6 +1520,11 @@
                             goalY = targetT.y;
                         }
                     }
+                } else if (state.directives.baitKite > 0) {
+                    const isTop = ally.assignedLane === 'TOP';
+                    const allyTower = state.towers.find(t => t.team === 1 && t.hp > 0 && t.lane === ally.assignedLane);
+                    goalX = allyTower ? Math.max(0.11, allyTower.x - 0.04) : 0.11;
+                    goalY = isTop ? 0.23 : 0.77;
                 } else {
                     const isTop = ally.assignedLane === 'TOP';
                     const laneY = isTop ? (ally.idx === 0 ? 0.19 : 0.28) : (ally.idx === 1 ? 0.72 : 0.81);
@@ -2717,13 +2855,13 @@
         // --- COMPLETE 5-SECTION RULE BOOK CONTENT ---
         const RULE_SECTIONS = [
             {
-                title: '01. 2-Lane MOBA Battlefield & Controls',
+                title: '01. 2-Lane MOBA Battlefield & Cooldown Controls',
                 html: `
                     <p>Matches run for <strong class="text-amber-300">90.0 seconds</strong> across a 2-Lane MOBA arena (<strong class="text-cyan-300">Top Lane</strong> and <strong class="text-cyan-300">Bottom Lane</strong>) separated by a central jungle wall with bridge crossings.</p>
                     <ul class="list-disc pl-5 space-y-1.5">
-                        <li><strong class="text-white">Squad Selection:</strong> Press <code class="text-cyan-300">[1–4]</code> or click a player hull/roster card to isolate one unit. Press <code class="text-cyan-300">[ESC]</code> or <code class="text-cyan-300">[SPACE]</code> to command all 4 players.</li>
-                        <li><strong class="text-white">Movement & Focus Fire:</strong> <strong>Left-Click</strong> anywhere on the arena to issue a move waypoint (units automatically path through bridges). <strong>Right-Click</strong> an enemy unit, Siege Tower, Overlord Daemon, or exposed Core Nexus to lock focus fire.</li>
-                        <li><strong class="text-white">Stances & Pause:</strong> Use <code class="text-cyan-300">[Q]</code> Attack, <code class="text-cyan-300">[W]</code> Push, <code class="text-cyan-300">[E]</code> Hold, <code class="text-cyan-300">[R]</code> Retreat, and <code class="text-cyan-300">[P]</code> to pause/unpause.</li>
+                        <li><strong class="text-white">Single-Unit Manual Orders ([1–4] Required):</strong> Select a player with <code class="text-cyan-300">[1–4]</code> or click their hull. <strong>Left-Click</strong> moves only that player (<code class="text-amber-300">3.0s Cooldown</code>). <strong>Right-Click</strong> locks only that player onto an enemy, tower, boss, or core (<code class="text-rose-300">5.0s Cooldown</code>).</li>
+                        <li><strong class="text-white">Global Tactical Stances (Whole Squad):</strong> Pressing <code class="text-cyan-300">[Q]</code> Attack, <code class="text-cyan-300">[W]</code> Push, <code class="text-cyan-300">[E]</code> Hold, or <code class="text-cyan-300">[R]</code> Retreat commands <strong>all 4 players on the field</strong> simultaneously with a shared <code class="text-amber-300">2.0s Cooldown</code>.</li>
+                        <li><strong class="text-white">Ultimates & Pause:</strong> Press <code class="text-cyan-300">[F]</code> to trigger a ready Class Ultimate and <code class="text-cyan-300">[P]</code> to pause/unpause.</li>
                     </ul>
                 `
             },
@@ -2752,12 +2890,12 @@
                 `
             },
             {
-                title: '04. Strategy Deck & Tech Lab (Programmer)',
+                title: '04. Command Strategy Deck & Tech Lab (Programmer)',
                 html: `
-                    <p>You hold up to <strong class="text-cyan-300">3 Strategy Cards</strong> at once (<code class="text-cyan-300">[Z / X / C]</code> hotkeys). Playing a card cycles a new card from your deck.</p>
+                    <p>You hold up to <strong class="text-cyan-300">3 Strategy Cards</strong> at once (<code class="text-cyan-300">[Z / X / C]</code> hotkeys). Command cards bypass manual mouse cooldowns to execute coordinated macro plays.</p>
                     <ul class="list-disc pl-5 space-y-1.5">
-                        <li><strong class="text-white">Standard Cards & Card Shredder:</strong> Purchased in the Rival Coach Shop with zero heat. You can also pay <code class="text-amber-300">$2,000</code> in HQ to shred unwanted cards for tighter deck cycling.</li>
-                        <li><strong class="text-rose-400">Illegal Overclocked Cards & Counter-Audit:</strong> Sold by the <strong>Programmer</strong> in Tab 4 of HQ. Spikes <strong class="text-rose-400">Rival Coach Suspicion</strong>. At <code class="text-rose-400">100%</code> Suspicion, you get one 3-second <strong>SCRAMBLE TELEMETRY</strong> defense event per match to evade an instant forfeit!</li>
+                        <li><strong class="text-white">Legal Shot-Call Commands:</strong> Drafted in the Rival Coach Shop with zero heat—including <em>Med-Run Retreat</em>, <em>All-In Core Rush</em>, <em>Focus The Carry</em>, <em>1-3-1 Split Push</em>, <em>Bridge Rotate</em>, <em>Bait & Kite</em>, and <em>Daemon Contest</em>.</li>
+                        <li><strong class="text-rose-400">Illegal Exploits & Counter-Audit:</strong> Sold by the <strong>Programmer</strong> in Tab 4 of HQ. Spikes <strong class="text-rose-400">Rival Coach Suspicion</strong>. At <code class="text-rose-400">100%</code> Suspicion, you get one 3-second <strong>SCRAMBLE TELEMETRY</strong> defense event per match to evade an instant forfeit!</li>
                     </ul>
                 `
             },
@@ -2836,17 +2974,18 @@
             const buffBar = document.getElementById('active-buffs-bar');
             if (buffBar) {
                 const buffDefs = [
-                    { key: 'daemonOverdrive', label: 'DAEMON OVERDRIVE', cls: 'bg-purple-950/90 border-purple-400 text-purple-200' },
-                    { key: 'overclock', label: 'OVERCLOCK', cls: 'bg-cyan-950/90 border-cyan-400 text-cyan-200' },
-                    { key: 'killbox', label: 'KILL-BOX', cls: 'bg-amber-950/90 border-amber-400 text-amber-200' },
-                    { key: 'smoke', label: 'HOLO-SMOKE', cls: 'bg-indigo-950/90 border-indigo-400 text-indigo-200' },
-                    { key: 'illAim', label: 'KERNEL_AIM', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' },
-                    { key: 'illGhost', label: 'GHOST_SPOOF', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' },
-                    { key: 'illStim', label: 'STIM_INJECT', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' }
+                    { src: state.buffs, key: 'daemonOverdrive', label: 'DAEMON OVERDRIVE', cls: 'bg-purple-950/90 border-purple-400 text-purple-200' },
+                    { src: state.directives, key: 'coreRush', label: 'ALL-IN RUSH', cls: 'bg-cyan-950/90 border-cyan-400 text-cyan-200' },
+                    { src: state.directives, key: 'splitPush', label: '1-3-1 SPLIT', cls: 'bg-amber-950/90 border-amber-400 text-amber-200' },
+                    { src: state.directives, key: 'baitKite', label: 'BAIT & KITE', cls: 'bg-indigo-950/90 border-indigo-400 text-indigo-200' },
+                    { src: state.directives, key: 'daemonContest', label: 'DAEMON RALLY', cls: 'bg-purple-950/90 border-purple-400 text-purple-200' },
+                    { src: state.buffs, key: 'illAim', label: 'KERNEL_AIM', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' },
+                    { src: state.buffs, key: 'illGhost', label: 'GHOST_SPOOF', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' },
+                    { src: state.buffs, key: 'illStim', label: 'STIM_INJECT', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' }
                 ];
                 buffBar.innerHTML = buffDefs
-                    .filter(b => state.buffs[b.key] > 0)
-                    .map(b => `<span class="px-2 py-0.5 rounded border text-[10px] font-mono-tech font-bold ${b.cls}">${b.label} ${state.buffs[b.key].toFixed(1)}s</span>`)
+                    .filter(b => b.src[b.key] > 0)
+                    .map(b => `<span class="px-2 py-0.5 rounded border text-[10px] font-mono-tech font-bold ${b.cls}">${b.label} ${b.src[b.key].toFixed(1)}s</span>`)
                     .join('');
             }
 
@@ -2969,17 +3108,50 @@
         }
 
         function updateStanceButtonsHUD() {
-            const targetUnit = state.selectedAllyIdx === -1 ? state.allies[0] : state.allies[state.selectedAllyIdx];
+            const targetUnit = state.allies[0];
             const activeStance = targetUnit ? targetUnit.stance : 'ATTACK';
+            const onCd = state.stanceOrderCd > 0;
+            const cdLabel = document.getElementById('stance-cd-label');
+            if (cdLabel) {
+                cdLabel.textContent = onCd ? `CD: ${state.stanceOrderCd.toFixed(1)}s` : '[Q / W / E / R]';
+                cdLabel.className = onCd ? 'text-amber-400 font-bold' : '';
+            }
 
             document.querySelectorAll('.stance-btn').forEach(btn => {
                 const isAct = btn.dataset.stance === activeStance;
+                const hkMap = { ATTACK: 'Q', PUSH: 'W', HOLD: 'E', RETREAT: 'R' };
+                const hk = hkMap[btn.dataset.stance] || '';
+                const rightTag = onCd ? `${state.stanceOrderCd.toFixed(1)}s` : `[${hk}]`;
+                btn.innerHTML = `<span>${btn.dataset.stance}</span><span class="text-[10px] ${onCd ? 'text-amber-300 font-bold' : 'opacity-75'}">${rightTag}</span>`;
                 btn.className = `stance-btn px-2 py-1.5 rounded border text-xs font-bold font-mono-tech flex items-center justify-between transition ${
-                    isAct
-                        ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
-                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                    onCd
+                        ? 'bg-slate-950 border-slate-800 text-slate-500 cursor-not-allowed opacity-75'
+                        : isAct
+                            ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
+                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
                 }`;
             });
+
+            const hintMove = document.getElementById('hint-move-cd');
+            const hintLock = document.getElementById('hint-lock-cd');
+            if (hintMove) {
+                if (state.moveOrderCd > 0) {
+                    hintMove.textContent = `MOVE CD: ${state.moveOrderCd.toFixed(1)}s • [F]: ULT • [P]: PAUSE`;
+                    hintMove.className = 'bg-amber-950/90 px-2 py-0.5 rounded border border-amber-500/60 text-amber-300 font-bold';
+                } else {
+                    hintMove.textContent = '[1-4] + L-CLICK: MOVE (3.0s CD) • [F]: ULT • [P]: PAUSE';
+                    hintMove.className = 'bg-slate-950/80 px-2 py-0.5 rounded border border-slate-800';
+                }
+            }
+            if (hintLock) {
+                if (state.targetOrderCd > 0) {
+                    hintLock.textContent = `TARGET LOCK CD: ${state.targetOrderCd.toFixed(1)}s`;
+                    hintLock.className = 'bg-rose-950/90 px-2 py-0.5 rounded border border-rose-500/60 text-rose-300 font-bold';
+                } else {
+                    hintLock.textContent = '[1-4] + R-CLICK: LOCK (5.0s CD)';
+                    hintLock.className = 'bg-slate-950/80 px-2 py-0.5 rounded border border-slate-800';
+                }
+            }
         }
 
         function renderStrategyHand() {
@@ -3024,25 +3196,23 @@
         }
 
         function setSquadStance(stance) {
-            if (!state.inBattle) return;
+            if (!state.inBattle || state.paused || state.timeoutActive || state.counterAuditActive) return;
+            if (state.stanceOrderCd > 0) {
+                showToast('STANCE COOLDOWN', `Tactical Stances recharging (${state.stanceOrderCd.toFixed(1)}s).`, 'border-amber-500');
+                return;
+            }
             AudioEngine.click();
-            if (state.selectedAllyIdx === -1) {
-                state.allies.forEach(u => {
-                    u.stance = stance;
-                    u.targetX = null;
-                    u.targetY = null;
-                    u.focusEnemyIdx = null;
-                    u.focusTowerId = null;
-                });
-            } else if (state.allies[state.selectedAllyIdx]) {
-                const u = state.allies[state.selectedAllyIdx];
+            state.stanceOrderCd = 2.0;
+            state.directives = { coreRush: 0, splitPush: 0, baitKite: 0, daemonContest: 0 };
+            state.allies.forEach(u => {
                 u.stance = stance;
                 u.targetX = null;
                 u.targetY = null;
                 u.focusEnemyIdx = null;
                 u.focusTowerId = null;
-            }
-            updateStanceButtonsHUD();
+            });
+            addBattleLog('STANCE', `All squad units ordered to ${stance} (2.0s stance cooldown).`, 'text-cyan-300');
+            updateAllHUD();
         }
 
         // --- 2-LANE MOBA CANVAS RENDERING ---
@@ -3657,7 +3827,7 @@
             }
         }
 
-        // --- CANVAS MOUSE INTERACTION (LEFT-CLICK MOVE/SELECT, RIGHT-CLICK FOCUS TARGET) ---
+        // --- CANVAS MOUSE INTERACTION (SINGLE-UNIT MOVE 3s CD & TARGET LOCK 5s CD) ---
         function setupArenaMouseControls() {
             const canvas = document.getElementById('arena-canvas');
 
@@ -3667,6 +3837,7 @@
                 const nx = (e.clientX - rect.left) / rect.width;
                 const ny = (e.clientY - rect.top) / rect.height;
 
+                // Clicking an ally hull selects/isolates that unit (no cooldown)
                 for (let i = 0; i < state.allies.length; i++) {
                     const a = state.allies[i];
                     if (a.hp > 0 && Math.hypot(a.x - nx, a.y - ny) < 0.032) {
@@ -3677,6 +3848,7 @@
                     }
                 }
 
+                // Clicking an enemy hull inspects its telemetry (no cooldown)
                 for (let i = 0; i < state.enemies.length; i++) {
                     const en = state.enemies[i];
                     if (en.hp > 0 && isEnemyVisibleInFog(en) && Math.hypot(en.x - nx, en.y - ny) < 0.035) {
@@ -3687,29 +3859,45 @@
                     }
                 }
 
-                AudioEngine.click();
+                // Manual movement requires isolating 1 player [1-4] and respecting the 3.0s Move Cooldown
                 if (state.selectedAllyIdx === -1) {
-                    state.allies.forEach((a, idx) => {
-                        if (a.hp > 0) {
-                            const offY = (idx - 1.5) * 0.025;
-                            a.targetX = Math.max(0.05, Math.min(0.95, nx));
-                            a.targetY = Math.max(0.08, Math.min(0.92, ny + offY));
-                            a.focusEnemyIdx = null;
-                            a.focusTowerId = null;
-                        }
-                    });
-                } else if (state.allies[state.selectedAllyIdx]) {
-                    const u = state.allies[state.selectedAllyIdx];
+                    showToast('SELECT 1 PLAYER FIRST', 'Press [1–4] or click a player to issue a manual Move Order.', 'border-cyan-400');
+                    return;
+                }
+                if (state.moveOrderCd > 0) {
+                    showToast('MOVE ORDER COOLDOWN', `Manual move ready in ${state.moveOrderCd.toFixed(1)}s.`, 'border-amber-500');
+                    return;
+                }
+
+                const u = state.allies[state.selectedAllyIdx];
+                if (u && u.hp > 0) {
+                    AudioEngine.click();
+                    state.moveOrderCd = 3.0;
                     u.targetX = Math.max(0.05, Math.min(0.95, nx));
                     u.targetY = Math.max(0.08, Math.min(0.92, ny));
                     u.focusEnemyIdx = null;
                     u.focusTowerId = null;
+                    updateAllHUD();
                 }
             });
 
             canvas.addEventListener('contextmenu', (e) => {
                 e.preventDefault();
                 if (!state.inBattle || state.paused || state.timeoutActive || state.counterAuditActive) return;
+
+                // Target lock requires isolating 1 player [1-4] and respecting the 5.0s Target Cooldown
+                if (state.selectedAllyIdx === -1) {
+                    showToast('SELECT 1 PLAYER FIRST', 'Press [1–4] or click a player to lock a single-unit target.', 'border-rose-400');
+                    return;
+                }
+                if (state.targetOrderCd > 0) {
+                    showToast('TARGET LOCK COOLDOWN', `Target lock ready in ${state.targetOrderCd.toFixed(1)}s.`, 'border-amber-500');
+                    return;
+                }
+
+                const u = state.allies[state.selectedAllyIdx];
+                if (!u || u.hp <= 0) return;
+
                 const rect = canvas.getBoundingClientRect();
                 const nx = (e.clientX - rect.left) / rect.width;
                 const ny = (e.clientY - rect.top) / rect.height;
@@ -3717,24 +3905,12 @@
                 // 1. Check Right-Click on Overlord Daemon Boss
                 if (state.daemonBoss && state.daemonBoss.hp > 0 && Math.hypot(state.daemonBoss.x - nx, state.daemonBoss.y - ny) < 0.05) {
                     AudioEngine.targetLock();
-                    if (state.selectedAllyIdx === -1) {
-                        state.allies.forEach(a => {
-                            if (a.hp > 0) {
-                                a.focusEnemyIdx = null;
-                                a.focusTowerId = state.daemonBoss.id;
-                                a.targetX = null;
-                                a.targetY = null;
-                            }
-                        });
-                        addBattleLog('BOSS FOCUS', 'Entire squad locked onto OVERLORD DAEMON!', 'text-purple-300');
-                    } else if (state.allies[state.selectedAllyIdx]) {
-                        const u = state.allies[state.selectedAllyIdx];
-                        u.focusEnemyIdx = null;
-                        u.focusTowerId = state.daemonBoss.id;
-                        u.targetX = null;
-                        u.targetY = null;
-                        addBattleLog('BOSS FOCUS', `${u.name} targeting OVERLORD DAEMON!`, 'text-purple-300');
-                    }
+                    state.targetOrderCd = 5.0;
+                    u.focusEnemyIdx = null;
+                    u.focusTowerId = state.daemonBoss.id;
+                    u.targetX = null;
+                    u.targetY = null;
+                    addBattleLog('BOSS FOCUS', `${u.name} locked onto OVERLORD DAEMON (5.0s lock CD)!`, 'text-purple-300');
                     updateAllHUD();
                     return;
                 }
@@ -3744,24 +3920,12 @@
                     const tw = state.towers[i];
                     if (tw.team === -1 && tw.hp > 0 && Math.hypot(tw.x - nx, tw.y - ny) < 0.045) {
                         AudioEngine.targetLock();
-                        if (state.selectedAllyIdx === -1) {
-                            state.allies.forEach(a => {
-                                if (a.hp > 0) {
-                                    a.focusEnemyIdx = null;
-                                    a.focusTowerId = tw.id;
-                                    a.targetX = null;
-                                    a.targetY = null;
-                                }
-                            });
-                            addBattleLog('SIEGE ORDER', `Entire squad focusing ${tw.code} TOWER!`, 'text-amber-300');
-                        } else if (state.allies[state.selectedAllyIdx]) {
-                            const u = state.allies[state.selectedAllyIdx];
-                            u.focusEnemyIdx = null;
-                            u.focusTowerId = tw.id;
-                            u.targetX = null;
-                            u.targetY = null;
-                            addBattleLog('SIEGE ORDER', `${u.name} focusing ${tw.code} TOWER!`, 'text-amber-300');
-                        }
+                        state.targetOrderCd = 5.0;
+                        u.focusEnemyIdx = null;
+                        u.focusTowerId = tw.id;
+                        u.targetX = null;
+                        u.targetY = null;
+                        addBattleLog('SIEGE ORDER', `${u.name} focusing ${tw.code} TOWER (5.0s lock CD)!`, 'text-amber-300');
                         updateAllHUD();
                         return;
                     }
@@ -3775,24 +3939,12 @@
                         return;
                     }
                     AudioEngine.targetLock();
-                    if (state.selectedAllyIdx === -1) {
-                        state.allies.forEach(a => {
-                            if (a.hp > 0) {
-                                a.focusEnemyIdx = null;
-                                a.focusTowerId = rivalCore.id;
-                                a.targetX = null;
-                                a.targetY = null;
-                            }
-                        });
-                        addBattleLog('CORE ASSAULT', 'Entire squad assaulting EXPOSED RIVAL MAIN CORE!', 'text-cyan-300');
-                    } else if (state.allies[state.selectedAllyIdx]) {
-                        const u = state.allies[state.selectedAllyIdx];
-                        u.focusEnemyIdx = null;
-                        u.focusTowerId = rivalCore.id;
-                        u.targetX = null;
-                        u.targetY = null;
-                        addBattleLog('CORE ASSAULT', `${u.name} assaulting RIVAL MAIN CORE!`, 'text-cyan-300');
-                    }
+                    state.targetOrderCd = 5.0;
+                    u.focusEnemyIdx = null;
+                    u.focusTowerId = rivalCore.id;
+                    u.targetX = null;
+                    u.targetY = null;
+                    addBattleLog('CORE ASSAULT', `${u.name} assaulting RIVAL MAIN CORE (5.0s lock CD)!`, 'text-cyan-300');
                     updateAllHUD();
                     return;
                 }
@@ -3811,27 +3963,14 @@
 
                 if (clickedEnemyIdx !== -1) {
                     AudioEngine.targetLock();
+                    state.targetOrderCd = 5.0;
                     const targetEnemy = state.enemies[clickedEnemyIdx];
                     state.inspectedEnemyIdx = clickedEnemyIdx;
-
-                    if (state.selectedAllyIdx === -1) {
-                        state.allies.forEach(a => {
-                            if (a.hp > 0) {
-                                a.focusEnemyIdx = clickedEnemyIdx;
-                                a.focusTowerId = null;
-                                a.targetX = null;
-                                a.targetY = null;
-                            }
-                        });
-                        addBattleLog('FOCUS FIRE', `Entire squad locked onto ${targetEnemy.code} (${targetEnemy.cls})!`, 'text-rose-300');
-                    } else if (state.allies[state.selectedAllyIdx]) {
-                        const u = state.allies[state.selectedAllyIdx];
-                        u.focusEnemyIdx = clickedEnemyIdx;
-                        u.focusTowerId = null;
-                        u.targetX = null;
-                        u.targetY = null;
-                        addBattleLog('FOCUS FIRE', `${u.name} locked onto ${targetEnemy.code} (${targetEnemy.cls})!`, 'text-rose-300');
-                    }
+                    u.focusEnemyIdx = clickedEnemyIdx;
+                    u.focusTowerId = null;
+                    u.targetX = null;
+                    u.targetY = null;
+                    addBattleLog('FOCUS FIRE', `${u.name} locked onto ${targetEnemy.code} (${targetEnemy.cls})!`, 'text-rose-300');
                     updateAllHUD();
                 }
             });
