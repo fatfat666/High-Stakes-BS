@@ -1,15 +1,8 @@
-# High Stakes BS: Cyber-League Manager (v0.8)
+# High Stakes BS: Cyber-League Manager (v0.9a)
 
 A tactical 2-lane MOBA esports management and fraud-detection roguelike built with HTML5 Canvas, Tailwind CSS, and Vanilla JavaScript.
 
-## Project Structure
-- `index.html` — Main entry point and UI layout
-- `css/styles.css` — Custom cyberpunk scrollbars, animations, and tactical grid styling
-- `js/game.js` — Web Audio synthesizer, 2-lane MOBA simulation engine, AI personas, and HQ management
-- `.nojekyll` — Ensures GitHub Pages serves all static files without Jekyll interference
-
-## How to Host on GitHub Pages
-1. Upload all files in this repository to your GitHub repo (`index.html` must be at the root).
-2. Go to **Settings > Pages**.
-3. Under **Build and deployment**, select **Deploy from a branch** (`main` / `root`) and click **Save**.
-4. Your live game URL will be ready in ~1 minute!
+## What's New in v0.9a
+- **Single-Unit Manual Orders:** Select `[1-4]` first to issue Left-Click Move (`3.0s` CD) or Right-Click Target Lock (`5.0s` CD) on one player.
+- **Whole-Squad Stances (`2.0s` Shared CD):** `[Q]` Attack, `[W]` Push, `[E]` Hold, and `[R]` Retreat command all 4 players on the field simultaneously.
+- **Command Strategy Deck:** Replaced stat-buff cards with active macro shot-calls (*Med-Run Retreat*, *All-In Core Rush*, *Focus The Carry*, *1-3-1 Split Push*, *Bridge Rotate*, *Bait & Kite*, and *Daemon Contest*).
