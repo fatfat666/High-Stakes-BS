@@ -1,3099 +1,4268 @@
 /* ============================================================================
-   HIGH STAKES BS: CYBER-LEAGUE MANAGER (v0.9b)
-   2-Lane MOBA Tactical Esports Management & Fraud Detection Engine
-============================================================================ */
+           HIGH STAKES BS: CYBER-LEAGUE MANAGER (v0.9a)
+           2-Lane MOBA Tactical Esports Management & Fraud Detection Engine
+        ============================================================================ */
 
-// --- EXPANDED WEB AUDIO SYNTHESIZER (NO EXTERNAL URLS) ---
-const AudioEngine = {
-    enabled: true,
-    ctx: null,
-    init() {
-        if (!this.ctx && (window.AudioContext || window.webkitAudioContext)) {
-            this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-        }
-    },
-    playTone(freq, type = 'sine', dur = 0.12, vol = 0.08, slideTo = null) {
-        if (!this.enabled) return;
-        try {
-            this.init();
-            if (!this.ctx) return;
-            if (this.ctx.state === 'suspended') this.ctx.resume();
-            const osc = this.ctx.createOscillator();
-            const gain = this.ctx.createGain();
-            osc.type = type;
-            osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
-            if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, this.ctx.currentTime + dur);
-            gain.gain.setValueAtTime(vol, this.ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + dur);
-            osc.connect(gain);
-            gain.connect(this.ctx.destination);
-            osc.start();
-            osc.stop(this.ctx.currentTime + dur);
-        } catch (e) {}
-    },
-    click() { this.playTone(620, 'triangle', 0.06, 0.06, 840); },
-    targetLock() { this.playTone(440, 'square', 0.09, 0.06, 980); },
-    capture() { this.playTone(523.25, 'sine', 0.22, 0.09, 783.99); },
-    buzzer() { this.playTone(150, 'sawtooth', 0.35, 0.14, 95); },
-    card() { this.playTone(380, 'triangle', 0.16, 0.08, 720); },
-    laser() { this.playTone(880, 'sawtooth', 0.055, 0.025, 290); },
-    towerDestroy() {
-        this.playTone(140, 'sawtooth', 0.45, 0.14, 42);
-        setTimeout(() => this.playTone(220, 'square', 0.3, 0.09, 65), 80);
-    },
-    minionWave() { this.playTone(330, 'triangle', 0.18, 0.05, 495); },
-    ultimate() {
-        this.playTone(392, 'sawtooth', 0.28, 0.11, 784);
-        setTimeout(() => this.playTone(587.33, 'sine', 0.32, 0.10, 1174.66), 70);
-    },
-    heartbeat() {
-        this.playTone(85, 'sine', 0.12, 0.12, 48);
-        setTimeout(() => this.playTone(75, 'sine', 0.14, 0.10, 42), 140);
-    }
-};
-
-// --- DIFFICULTY PRESETS ---
-const DIFFICULTIES = {
-    rookie: { label: 'Rookie Circuit', startCash: 35000, lives: 4, enemyScaleStep: 0.06, heatMult: 0.85 },
-    pro: { label: 'Pro Division', startCash: 25000, lives: 3, enemyScaleStep: 0.085, heatMult: 1.0 },
-    underground: { label: 'High-Stakes Underground', startCash: 18000, lives: 2, enemyScaleStep: 0.11, heatMult: 1.2 }
-};
-
-// --- CLASS DEFINITIONS & VECTOR ICON HELPERS ---
-const CLASSES = {
-    Vanguard: {
-        name: 'Vanguard',
-        role: 'Frontline Tank',
-        ultName: 'Aegis Firewall',
-        baseHp: 510,
-        baseDmg: 25,
-        range: 0.18,
-        color: '#38bdf8',
-        desc: 'High armor hull that absorbs heavy fire and anchors lane relays.'
-    },
-    Striker: {
-        name: 'Striker',
-        role: 'Agile Skirmisher',
-        ultName: 'Phase Dash',
-        baseHp: 320,
-        baseDmg: 35,
-        range: 0.23,
-        color: '#34d399',
-        desc: 'Fast lane flanker with rapid burst damage and high mobility.'
-    },
-    Sniper: {
-        name: 'Sniper',
-        role: 'Long-Range Marksman',
-        ultName: 'Railgun Piercer',
-        baseHp: 265,
-        baseDmg: 58,
-        range: 0.42,
-        color: '#f472b6',
-        desc: 'Fragile backline railgunner with massive critical strike potential.'
-    },
-    Tactician: {
-        name: 'Tactician',
-        role: 'Support & Nano-Medic',
-        ultName: 'Nano-Overdrive',
-        baseHp: 355,
-        baseDmg: 23,
-        range: 0.28,
-        color: '#fbbf24',
-        desc: 'Periodically emits healing pulses to nearby damaged teammates.'
-    }
-};
-
-function getClassSvg(clsName, sizeClass = 'w-4 h-4') {
-    if (clsName === 'Vanguard') {
-        return `<svg class="${sizeClass}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon></svg>`;
-    }
-    if (clsName === 'Striker') {
-        return `<svg class="${sizeClass}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 22 12 12 22 2 12 12 2"></polygon></svg>`;
-    }
-    if (clsName === 'Sniper') {
-        return `<svg class="${sizeClass}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 3 22 20 2 20 12 3"></polygon></svg>`;
-    }
-    return `<svg class="${sizeClass}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"></polygon></svg>`;
-}
-
-// --- 2-LANE MOBA MAP TEMPLATES (WITH CYBER-FOLIAGE STEALTH BUSHES) ---
-const MOBA_MAPS = [
-    {
-        name: 'NEON RIFT (SIEGE TOWERS)',
-        bgTint: '#060c18',
-        gridColor: 'rgba(6, 182, 212, 0.07)',
-        jungleBlocks: [
-            { x: 0.14, y: 0.41, w: 0.11, h: 0.18 },
-            { x: 0.33, y: 0.41, w: 0.13, h: 0.18 },
-            { x: 0.54, y: 0.41, w: 0.13, h: 0.18 },
-            { x: 0.75, y: 0.41, w: 0.11, h: 0.18 }
-        ],
-        bridges: [0.29, 0.50, 0.71],
-        bushes: [
-            { id: 'NR_TOP_L', lane: 'TOP', x: 0.38, y: 0.12, w: 0.06, h: 0.07 },
-            { id: 'NR_TOP_R', lane: 'TOP', x: 0.56, y: 0.12, w: 0.06, h: 0.07 },
-            { id: 'NR_BOT_L', lane: 'BOT', x: 0.38, y: 0.81, w: 0.06, h: 0.07 },
-            { id: 'NR_BOT_R', lane: 'BOT', x: 0.56, y: 0.81, w: 0.06, h: 0.07 },
-            { id: 'NR_MID_L', lane: 'MID', x: 0.265, y: 0.46, w: 0.05, h: 0.08 },
-            { id: 'NR_MID_R', lane: 'MID', x: 0.685, y: 0.46, w: 0.05, h: 0.08 }
-        ],
-        covers: [
-            { x: 0.25, y: 0.15, w: 0.022, h: 0.14 },
-            { x: 0.728, y: 0.15, w: 0.022, h: 0.14 },
-            { x: 0.25, y: 0.71, w: 0.022, h: 0.14 },
-            { x: 0.728, y: 0.71, w: 0.022, h: 0.14 }
-        ],
-        towers: [
-            { id: 'T1', code: 'ALLY TOP', lane: 'TOP', team: 1, x: 0.33, y: 0.23, hp: 900, maxHp: 900 },
-            { id: 'T2', code: 'RIVAL TOP', lane: 'TOP', team: -1, x: 0.67, y: 0.23, hp: 900, maxHp: 900 },
-            { id: 'T3', code: 'ALLY BOT', lane: 'BOT', team: 1, x: 0.33, y: 0.77, hp: 900, maxHp: 900 },
-            { id: 'T4', code: 'RIVAL BOT', lane: 'BOT', team: -1, x: 0.67, y: 0.77, hp: 900, maxHp: 900 }
-        ],
-        speedPads: [
-            { x: 0.29, y: 0.50, r: 0.042 },
-            { x: 0.71, y: 0.50, r: 0.042 }
-        ],
-        medStations: [
-            { x: 0.50, y: 0.23 },
-            { x: 0.50, y: 0.50 },
-            { x: 0.50, y: 0.77 }
-        ]
-    },
-    {
-        name: 'REACTOR CANYON (SIEGE TOWERS)',
-        bgTint: '#06101d',
-        gridColor: 'rgba(56, 189, 248, 0.08)',
-        jungleBlocks: [
-            { x: 0.16, y: 0.40, w: 0.16, h: 0.20 },
-            { x: 0.41, y: 0.40, w: 0.18, h: 0.20 },
-            { x: 0.68, y: 0.40, w: 0.16, h: 0.20 }
-        ],
-        bridges: [0.365, 0.635],
-        bushes: [
-            { id: 'RC_TOP_L', lane: 'TOP', x: 0.37, y: 0.12, w: 0.06, h: 0.07 },
-            { id: 'RC_TOP_R', lane: 'TOP', x: 0.57, y: 0.12, w: 0.06, h: 0.07 },
-            { id: 'RC_BOT_L', lane: 'BOT', x: 0.37, y: 0.81, w: 0.06, h: 0.07 },
-            { id: 'RC_BOT_R', lane: 'BOT', x: 0.57, y: 0.81, w: 0.06, h: 0.07 },
-            { id: 'RC_MID_L', lane: 'MID', x: 0.34, y: 0.46, w: 0.05, h: 0.08 },
-            { id: 'RC_MID_R', lane: 'MID', x: 0.61, y: 0.46, w: 0.05, h: 0.08 }
-        ],
-        covers: [
-            { x: 0.485, y: 0.14, w: 0.025, h: 0.15 },
-            { x: 0.485, y: 0.71, w: 0.025, h: 0.15 }
-        ],
-        towers: [
-            { id: 'T1', code: 'ALLY TOP', lane: 'TOP', team: 1, x: 0.31, y: 0.22, hp: 950, maxHp: 950 },
-            { id: 'T2', code: 'RIVAL TOP', lane: 'TOP', team: -1, x: 0.69, y: 0.22, hp: 950, maxHp: 950 },
-            { id: 'T3', code: 'ALLY BOT', lane: 'BOT', team: 1, x: 0.31, y: 0.78, hp: 950, maxHp: 950 },
-            { id: 'T4', code: 'RIVAL BOT', lane: 'BOT', team: -1, x: 0.69, y: 0.78, hp: 950, maxHp: 950 }
-        ],
-        speedPads: [
-            { x: 0.22, y: 0.23, r: 0.042 },
-            { x: 0.22, y: 0.77, r: 0.042 }
-        ],
-        medStations: [
-            { x: 0.50, y: 0.23 },
-            { x: 0.50, y: 0.50 },
-            { x: 0.50, y: 0.77 }
-        ]
-    }
-];
-
-// --- STRATEGY CARDS (STANDARD + REWORKED BLACK-MARKET COMMAND EXPLOITS) ---
-const STANDARD_CARDS = [
-    {
-        id: 'sneak_up',
-        name: 'SNEAK UP (Bush Ambush)',
-        isIllegal: false,
-        cost: 4400,
-        desc: 'Orders selected unit (or lane pairs) to path into nearest Stealth Bush, hold fire & spring an Ambush Strike.',
-        play: (st) => {
-            const unitsToOrder = (st.selectedAllyIdx !== -1 && st.allies[st.selectedAllyIdx] && st.allies[st.selectedAllyIdx].hp > 0)
-                ? [st.allies[st.selectedAllyIdx]]
-                : st.allies.filter(a => a.hp > 0);
-
-            if (unitsToOrder.length === 0 || !st.bushes || st.bushes.length === 0) return;
-
-            unitsToOrder.forEach(u => {
-                const laneBushes = st.bushes.filter(b => b.lane === u.assignedLane || b.lane === 'MID');
-                const pool = laneBushes.length > 0 ? laneBushes : st.bushes;
-                let bestBush = pool[0];
-                let bestDist = 999;
-                pool.forEach(b => {
-                    const cx = b.x + b.w / 2;
-                    const cy = b.y + b.h / 2;
-                    const d = Math.hypot(cx - u.x, cy - u.y);
-                    if (d < bestDist) { bestDist = d; bestBush = b; }
-                });
-                u.targetX = bestBush.x + bestBush.w / 2;
-                u.targetY = bestBush.y + bestBush.h / 2;
-                u.focusEnemyIdx = null;
-                u.focusTowerId = null;
-                u.holdFire = true;
-                u.ambushMode = true;
-                u.speedBoostTimer = Math.max(u.speedBoostTimer, 3.5);
-            });
-            logBattle(`[CMD] SNEAK UP: ${unitsToOrder.length === 1 ? unitsToOrder[0].name : 'Squad'} infiltrating Stealth Bush & holding fire for Ambush Strike (+35% Crit).`, 'text-emerald-400');
-        }
-    },
-    {
-        id: 'overclock_reflex',
-        name: 'Overclock Reflexes',
-        isIllegal: false,
-        cost: 4200,
-        desc: '+30% Fire Rate & Movement Speed for 8s. Generates moderate tiredness.',
-        play: (st) => {
-            st.buffs.overclock = 8.0;
-            st.allies.forEach(a => { a.tiredness = Math.min(100, a.tiredness + 8); });
-            logBattle('[CMD] Overclock Reflexes engaged: +30% squad tempo for 8s.', 'text-cyan-300');
-        }
-    },
-    {
-        id: 'nano_med_surge',
-        name: 'Nano-Med Surge',
-        isIllegal: false,
-        cost: 4800,
-        desc: 'Instantly restores +150 HP and removes 15% tiredness from all living allies.',
-        play: (st) => {
-            st.allies.forEach(a => {
-                if (a.hp > 0) {
-                    a.hp = Math.min(a.maxHp, a.hp + 150);
-                    a.tiredness = Math.max(0, a.tiredness - 15);
-                    spawnFloatingText(a.x, a.y - 0.03, '+150 HP', '#34d399');
+        // --- EXPANDED WEB AUDIO SYNTHESIZER (NO EXTERNAL URLS) ---
+        const AudioEngine = {
+            enabled: true,
+            ctx: null,
+            init() {
+                if (!this.ctx && (window.AudioContext || window.webkitAudioContext)) {
+                    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
                 }
-            });
-            logBattle('[CMD] Nano-Med Surge deployed across squad.', 'text-emerald-400');
-        }
-    },
-    {
-        id: 'emp_smoke',
-        name: 'EMP Smoke Screen',
-        isIllegal: false,
-        cost: 4500,
-        desc: 'Scrambles rival optics: Enemy accuracy drops -40% for 7s.',
-        play: (st) => {
-            st.buffs.empSmoke = 7.0;
-            logBattle('[CMD] EMP Smoke deployed! Rival targeting degraded for 7s.', 'text-amber-300');
-        }
-    },
-    {
-        id: 'siege_protocol',
-        name: 'Siege Breaker Protocol',
-        isIllegal: false,
-        cost: 5200,
-        desc: 'Allied units deal +50% damage to Rival Siege Towers & Core for 9s.',
-        play: (st) => {
-            st.buffs.siegeBreaker = 9.0;
-            logBattle('[CMD] Siege Breaker active: +50% structure & core damage!', 'text-cyan-300');
-        }
-    },
-    {
-        id: 'rally_hype',
-        name: 'Arena Crowd Rally',
-        isIllegal: false,
-        cost: 4000,
-        desc: 'Boosts Morale +10% and grants +15% Critical Strike chance for 8s.',
-        play: (st) => {
-            gameState.morale = Math.min(100, gameState.morale + 10);
-            st.buffs.critBoost = 8.0;
-            updateHeaderHUD();
-            logBattle('[CMD] Crowd Rally! Morale +10% and Crit Rate boosted.', 'text-amber-300');
-        }
-    },
-    {
-        id: 'aegis_matrix',
-        name: 'Aegis Barrier Matrix',
-        isIllegal: false,
-        cost: 5000,
-        desc: 'Grants a +135 HP energy overshield to every living ally.',
-        play: (st) => {
-            st.allies.forEach(a => {
-                if (a.hp > 0) {
-                    a.shield = (a.shield || 0) + 135;
-                    spawnFloatingText(a.x, a.y - 0.03, '+135 SHIELD', '#38bdf8');
-                }
-            });
-            logBattle('[CMD] Aegis Barrier Matrix active: +135 overshield.', 'text-cyan-300');
-        }
-    }
-];
-
-// --- REWORKED BLACK-MARKET "COMMAND" EXPLOITS (THE PROGRAMMER) ---
-const ILLEGAL_CARDS = [
-    {
-        id: 'teleport_flank',
-        name: 'TELEPORT_FLANK.EXE',
-        isIllegal: true,
-        cost: 7800,
-        heatGain: 30,
-        desc: 'ILLEGAL (+30% Heat): Warps your selected unit (or whole squad) behind the enemy backline in their lane.',
-        play: (st) => {
-            const unitsToWarp = (st.selectedAllyIdx !== -1 && st.allies[st.selectedAllyIdx] && st.allies[st.selectedAllyIdx].hp > 0)
-                ? [st.allies[st.selectedAllyIdx]]
-                : st.allies.filter(a => a.hp > 0);
-
-            unitsToWarp.forEach((u, idx) => {
-                const laneY = u.assignedLane === 'TOP' ? 0.20 : 0.80;
-                const offsetY = (idx % 2 === 0 ? -0.04 : 0.04);
-                spawnParticleBurst(u.x, u.y, '#f43f5e', 14);
-                u.x = 0.83;
-                u.y = Math.max(0.11, Math.min(0.89, laneY + offsetY));
-                u.targetX = u.x;
-                u.targetY = u.y;
-                u.holdFire = false;
-                u.ambushMode = false;
-                spawnParticleBurst(u.x, u.y, '#a855f7', 18);
-                spawnFloatingText(u.x, u.y - 0.04, 'WARP FLANK!', '#f43f5e');
-            });
-            logBattle(`[EXPLOIT] TELEPORT_FLANK.EXE executed! ${unitsToWarp.length === 1 ? unitsToWarp[0].name : 'Squad'} warped behind enemy backline.`, 'text-rose-400');
-        }
-    },
-    {
-        id: 'minion_hijack',
-        name: 'MINION_HIJACK.SYS',
-        isIllegal: true,
-        cost: 7400,
-        heatGain: 25,
-        desc: 'ILLEGAL (+25% Heat): Converts all active enemy Cyber-Minions on the map to switch teams and attack their own Siege Towers.',
-        play: (st) => {
-            let converted = 0;
-            st.minions.forEach(m => {
-                if (m.team === -1 && m.hp > 0) {
-                    m.team = 1;
-                    m.hijacked = true;
-                    spawnParticleBurst(m.x, m.y, '#06b6d4', 12);
-                    spawnFloatingText(m.x, m.y - 0.03, 'HIJACKED!', '#22d3ee');
-                    converted++;
-                }
-            });
-            logBattle(`[EXPLOIT] MINION_HIJACK.SYS injected! ${converted} rival Cyber-Minions subverted to ally control.`, 'text-rose-400');
-        }
-    },
-    {
-        id: 'tower_spoof',
-        name: 'TOWER_SPOOF.DLL',
-        isIllegal: true,
-        cost: 8200,
-        heatGain: 35,
-        desc: "ILLEGAL (+35% Heat): Masks your squad's ID packets so Rival Siege Towers and the Rival Core cannot target your players for 6.0s.",
-        play: (st) => {
-            st.buffs.towerSpoof = 6.0;
-            st.allies.forEach(a => {
-                if (a.hp > 0) {
-                    spawnFloatingText(a.x, a.y - 0.035, 'ID SPOOFED', '#f472b6');
-                }
-            });
-            logBattle('[EXPLOIT] TOWER_SPOOF.DLL active! Rival Siege Towers & Core blinded to ally signatures for 6.0s.', 'text-rose-400');
-        }
-    },
-    {
-        id: 'hive_mind_sync',
-        name: 'HIVE_MIND_SYNC.BIN',
-        isIllegal: true,
-        cost: 7600,
-        heatGain: 28,
-        desc: 'ILLEGAL (+28% Heat): Forces all 4 allies to synchronize fire on the same target with zero attack delay while visibly spiking your APM waveform.',
-        play: (st) => {
-            st.buffs.hiveMindSync = 4.5;
-            st.allies.forEach(a => {
-                if (a.hp > 0) {
-                    a.cooldown = 0;
-                    a.holdFire = false;
-                    spawnParticleBurst(a.x, a.y, '#f43f5e', 10);
-                    spawnFloatingText(a.x, a.y - 0.035, 'HIVE SYNC!', '#fb7185');
-                }
-            });
-            logBattle('[EXPLOIT] HIVE_MIND_SYNC.BIN executing! Zero-delay synchronized volley — APM telemetry spiking!', 'text-rose-400');
-        }
-    }
-];
-
-const ALL_CARDS_BY_ID = {};
-[...STANDARD_CARDS, ...ILLEGAL_CARDS].forEach(c => ALL_CARDS_BY_ID[c.id] = c);
-
-// --- CHEAT SIGNATURES FOR RIVAL TEAMS ---
-const CHEAT_TYPES = [
-    { id: 'aimbot', name: 'Sub-Tick Aimbot', clue: '100% headshots & sharp unnatural APM spikes' },
-    { id: 'wallhack', name: 'Fog-of-War Wallhack', clue: 'Pre-firing through smoke & ignoring cover/bushes' },
-    { id: 'lagswitch', name: 'Packet Lag-Switch', clue: 'Erratic packet integrity drops & micro-teleports' },
-    { id: 'dmgmod', name: 'Firmware Damage Mod', clue: 'Abnormal burst output & high weapon heat signature' }
-];
-
-// --- RIVAL COACH PERSONAS ---
-const RIVAL_PERSONAS = [
-    {
-        id: 'pusher',
-        title: 'AGGRESSIVE PUSHER',
-        desc: 'Rushes lane Siege Towers early with coordinated wave pushes.',
-        aggroRange: 0.44,
-        retreatHpPct: 0.16,
-        towerFocusBias: 0.75
-    },
-    {
-        id: 'turtle',
-        title: 'TURTLE DEFENDER',
-        desc: 'Hugs Siege Towers and Nano-Med stations, punishing overextensions.',
-        aggroRange: 0.30,
-        retreatHpPct: 0.42,
-        towerFocusBias: 0.25
-    },
-    {
-        id: 'ganker',
-        title: 'FLANK GANKER',
-        desc: 'Rotates across jungle bridges & stealth bushes to ambush low-HP targets.',
-        aggroRange: 0.48,
-        retreatHpPct: 0.28,
-        towerFocusBias: 0.40
-    }
-];
-
-// --- FREE AGENT MARKET POOL ---
-const FREE_AGENTS = [
-    { name: 'VEX_09', cls: 'Striker', aim: 84, reflex: 86, salary: 6500 },
-    { name: 'BASTION', cls: 'Vanguard', aim: 72, reflex: 74, salary: 6200 },
-    { name: 'SPECTRE', cls: 'Sniper', aim: 91, reflex: 80, salary: 8500 },
-    { name: 'ORACLE', cls: 'Tactician', aim: 76, reflex: 85, salary: 6800 },
-    { name: 'KRAKEN', cls: 'Vanguard', aim: 79, reflex: 78, salary: 7400 },
-    { name: 'ZEPHYR', cls: 'Striker', aim: 89, reflex: 92, salary: 9200 }
-];
-
-// --- RIVAL TEAMS ---
-const RIVAL_TEAMS = [
-    'NEON VORTEX',
-    'IRON SYNDICATE',
-    'PHANTOM CIRCUIT',
-    'APEX OVERDRIVE',
-    'ZERO-DAY WOLVES',
-    'COBALT VALKYRIES',
-    'OMEGA PROTOCOL',
-    'TITAN GRANDMASTERS'
-];
-
-// --- GLOBAL CAMPAIGN STATE ---
-let selectedDifficultyKey = 'pro';
-
-let gameState = {
-    difficulty: 'pro',
-    round: 1,
-    maxRounds: 8,
-    cash: 25000,
-    lives: 3,
-    maxLives: 3,
-    morale: 100,
-    bsCaughtCount: 0,
-    matchesWon: 0,
-    hqTab: 'roster',
-    roster: [
-        { id: 'P1', name: 'KAI_ZEN', cls: 'Vanguard', aim: 74, reflex: 72, tiredness: 10, lane: 'TOP', ultCharge: 0 },
-        { id: 'P2', name: 'NOVA_X', cls: 'Striker', aim: 80, reflex: 82, tiredness: 12, lane: 'TOP', ultCharge: 0 },
-        { id: 'P3', name: 'ECHO_7', cls: 'Sniper', aim: 85, reflex: 76, tiredness: 8, lane: 'BOT', ultCharge: 0 },
-        { id: 'P4', name: 'PULSE', cls: 'Tactician', aim: 73, reflex: 79, tiredness: 10, lane: 'BOT', ultCharge: 0 }
-    ],
-    deck: ['sneak_up', 'overclock_reflex', 'nano_med_surge', 'emp_smoke', 'siege_protocol'],
-    shopDeckOffers: [],
-    shopIllegalOffers: []
-};
-
-// --- LIVE BATTLE ENGINE STATE ---
-let battle = null;
-let animFrameId = null;
-let lastTimestamp = 0;
-
-// --- INITIALIZE DEFAULT ROSTER & DIFFICULTY ---
-function createFreshCampaign(diffKey = selectedDifficultyKey) {
-    const preset = DIFFICULTIES[diffKey] || DIFFICULTIES.pro;
-    gameState = {
-        difficulty: diffKey,
-        round: 1,
-        maxRounds: 8,
-        cash: preset.startCash,
-        lives: preset.lives,
-        maxLives: preset.lives,
-        morale: 100,
-        bsCaughtCount: 0,
-        matchesWon: 0,
-        hqTab: 'roster',
-        roster: [
-            { id: 'P1', name: 'KAI_ZEN', cls: 'Vanguard', aim: 74, reflex: 72, tiredness: 10, lane: 'TOP', ultCharge: 0 },
-            { id: 'P2', name: 'NOVA_X', cls: 'Striker', aim: 80, reflex: 82, tiredness: 12, lane: 'TOP', ultCharge: 0 },
-            { id: 'P3', name: 'ECHO_7', cls: 'Sniper', aim: 85, reflex: 76, tiredness: 8, lane: 'BOT', ultCharge: 0 },
-            { id: 'P4', name: 'PULSE', cls: 'Tactician', aim: 73, reflex: 79, tiredness: 10, lane: 'BOT', ultCharge: 0 }
-        ],
-        deck: ['sneak_up', 'overclock_reflex', 'nano_med_surge', 'emp_smoke', 'siege_protocol'],
-        shopDeckOffers: [],
-        shopIllegalOffers: []
-    };
-}
-
-// --- UTILITY: TOAST & HEADER HUD ---
-function showToast(msg, tone = 'cyan') {
-    const box = document.getElementById('toast-box');
-    const el = document.createElement('div');
-    const borderCol = tone === 'rose' ? 'border-rose-500 text-rose-200 bg-rose-950/90'
-        : tone === 'emerald' ? 'border-emerald-500 text-emerald-200 bg-emerald-950/90'
-        : tone === 'amber' ? 'border-amber-500 text-amber-200 bg-amber-950/90'
-        : 'border-cyan-500 text-cyan-200 bg-slate-900/95';
-    el.className = `px-3.5 py-2.5 rounded-xl border ${borderCol} text-xs font-semibold shadow-xl backdrop-blur-md transition-all duration-300`;
-    el.textContent = msg;
-    box.appendChild(el);
-    setTimeout(() => {
-        el.style.opacity = '0';
-        setTimeout(() => el.remove(), 300);
-    }, 3000);
-}
-
-function updateHeaderHUD() {
-    document.getElementById('hud-round').textContent = `${gameState.round} / ${gameState.maxRounds}`;
-    document.getElementById('hud-cash').textContent = `$${gameState.cash.toLocaleString()}`;
-    document.getElementById('hud-morale').textContent = `${gameState.morale}%`;
-
-    const livesEl = document.getElementById('hud-lives');
-    livesEl.innerHTML = '';
-    for (let i = 0; i < gameState.maxLives; i++) {
-        const active = i < gameState.lives;
-        livesEl.innerHTML += `<svg class="w-4 h-4 ${active ? 'text-rose-500 fill-rose-500' : 'text-slate-700'}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>`;
-    }
-}
-
-function logBattle(msg, colorClass = 'text-slate-300') {
-    const feed = document.getElementById('battle-log-feed');
-    if (!feed) return;
-    const isNearBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 32;
-    const line = document.createElement('div');
-    line.className = `${colorClass} leading-snug`;
-    const timeStr = battle ? `[${Math.max(0, battle.timeLeft).toFixed(1)}s]` : '[SYS]';
-    line.textContent = `${timeStr} ${msg}`;
-    feed.appendChild(line);
-    while (feed.children.length > 45) feed.removeChild(feed.firstChild);
-    if (isNearBottom) {
-        feed.scrollTop = feed.scrollHeight;
-    }
-}
-
-// --- STEALTH BUSH & LINE-OF-SIGHT HELPERS ---
-function getContainingBush(unit, bushes) {
-    if (!bushes) return null;
-    for (const b of bushes) {
-        if (unit.x >= b.x && unit.x <= b.x + b.w && unit.y >= b.y && unit.y <= b.y + b.h) {
-            return b;
-        }
-    }
-    return null;
-}
-
-function updateStealthStates(st) {
-    const REVEAL_RADIUS = 0.085;
-    const allUnits = [...st.allies, ...st.enemies];
-
-    allUnits.forEach(u => {
-        if (u.hp <= 0) {
-            u.inBush = null;
-            u.stealthed = false;
-            return;
-        }
-        if (u.stealthBreakTimer > 0) {
-            u.stealthBreakTimer = Math.max(0, u.stealthBreakTimer - 0.016);
-        }
-        const bush = getContainingBush(u, st.bushes);
-        u.inBush = bush;
-
-        if (!bush || u.stealthBreakTimer > 0) {
-            u.stealthed = false;
-            return;
-        }
-
-        const opponents = u.team === 1 ? st.enemies : st.allies;
-        let revealed = false;
-        for (const opp of opponents) {
-            if (opp.hp <= 0) continue;
-            const oppBush = getContainingBush(opp, st.bushes);
-            if (oppBush && oppBush.id === bush.id) {
-                revealed = true;
-                break;
+            },
+            playTone(freq, type = 'sine', dur = 0.12, vol = 0.08, slideTo = null) {
+                if (!this.enabled) return;
+                try {
+                    this.init();
+                    if (!this.ctx) return;
+                    if (this.ctx.state === 'suspended') this.ctx.resume();
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = type;
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, this.ctx.currentTime + dur);
+                    gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + dur);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start();
+                    osc.stop(this.ctx.currentTime + dur);
+                } catch (e) {}
+            },
+            click() { this.playTone(620, 'triangle', 0.06, 0.06, 840); },
+            targetLock() { this.playTone(440, 'square', 0.09, 0.06, 980); },
+            capture() { this.playTone(523.25, 'sine', 0.22, 0.09, 783.99); },
+            buzzer() { this.playTone(150, 'sawtooth', 0.35, 0.14, 95); },
+            card() { this.playTone(380, 'triangle', 0.16, 0.08, 720); },
+            laser() { this.playTone(880, 'sawtooth', 0.055, 0.025, 290); },
+            towerDestroy() {
+                this.playTone(140, 'sawtooth', 0.45, 0.14, 42);
+                setTimeout(() => this.playTone(220, 'square', 0.3, 0.09, 65), 80);
+            },
+            minionWave() { this.playTone(330, 'triangle', 0.18, 0.05, 495); },
+            ultimate() {
+                this.playTone(392, 'sawtooth', 0.28, 0.11, 784);
+                setTimeout(() => this.playTone(587.33, 'sine', 0.32, 0.10, 1174.66), 70);
+            },
+            heartbeat() {
+                this.playTone(85, 'sine', 0.12, 0.12, 48);
+                setTimeout(() => this.playTone(75, 'sine', 0.14, 0.10, 42), 140);
             }
-            if (Math.hypot(opp.x - u.x, opp.y - u.y) <= REVEAL_RADIUS) {
-                revealed = true;
-                break;
-            }
-        }
-        u.stealthed = !revealed;
-    });
-}
-
-function isUnitVisibleToTeam(unit, observerTeam, st) {
-    if (unit.hp <= 0) return false;
-    if (unit.team === observerTeam) return true;
-    return !unit.stealthed;
-}
-
-// --- START A NEW 2-LANE MOBA MATCH ---
-function startMatch() {
-    document.getElementById('main-menu-view').classList.add('hidden');
-    document.getElementById('hq-view').classList.add('hidden');
-    document.getElementById('hq-view').classList.remove('flex');
-    document.getElementById('battle-view').classList.remove('hidden');
-
-    const mapTemplate = MOBA_MAPS[(gameState.round - 1) % MOBA_MAPS.length];
-    const rivalName = RIVAL_TEAMS[(gameState.round - 1) % RIVAL_TEAMS.length];
-    const persona = RIVAL_PERSONAS[(gameState.round - 1) % RIVAL_PERSONAS.length];
-    const diffPreset = DIFFICULTIES[gameState.difficulty] || DIFFICULTIES.pro;
-
-    document.getElementById('match-opponent-name').textContent = `VS. ${rivalName}`;
-    document.getElementById('arena-map-name').textContent = `2-LANE MOBA: ${mapTemplate.name}`;
-    document.getElementById('rival-persona-title').textContent = persona.title;
-    document.getElementById('rival-persona-desc').textContent = persona.desc;
-    document.getElementById('battle-log-feed').innerHTML = '';
-
-    // Build Ally Entities in TOP and BOT lanes
-    const allySpawns = [
-        { x: 0.10, y: 0.19, lane: 'TOP' },
-        { x: 0.14, y: 0.27, lane: 'TOP' },
-        { x: 0.10, y: 0.81, lane: 'BOT' },
-        { x: 0.14, y: 0.73, lane: 'BOT' }
-    ];
-
-    const allies = gameState.roster.map((p, idx) => {
-        const cInfo = CLASSES[p.cls];
-        const laneChoice = p.lane || allySpawns[idx].lane;
-        const spawnY = laneChoice === 'TOP' ? (idx % 2 === 0 ? 0.19 : 0.27) : (idx % 2 === 0 ? 0.81 : 0.73);
-        const spawnX = idx % 2 === 0 ? 0.10 : 0.14;
-        return {
-            idx,
-            team: 1,
-            id: p.id,
-            name: p.name,
-            cls: p.cls,
-            assignedLane: laneChoice,
-            aim: p.aim,
-            reflex: p.reflex,
-            tiredness: p.tiredness,
-            hp: cInfo.baseHp,
-            maxHp: cInfo.baseHp,
-            shield: 0,
-            x: spawnX,
-            y: spawnY,
-            spawnX,
-            spawnY,
-            targetX: spawnX,
-            targetY: spawnY,
-            focusEnemyIdx: null,
-            focusTowerId: null,
-            cooldown: 0,
-            healPulseCd: 4.5,
-            speedBoostTimer: 0,
-            respawnTimer: 0,
-            ultCharge: p.ultCharge || 0,
-            aegisShieldTimer: 0,
-            inBush: null,
-            stealthed: false,
-            stealthBreakTimer: 0,
-            holdFire: false,
-            ambushMode: false,
-            apmHistory: Array(36).fill(210),
-            pktHistory: Array(36).fill(99.5)
         };
-    });
 
-    // Build Rival Entities (1 or 2 Cheaters)
-    const enemyClasses = ['Vanguard', 'Striker', 'Sniper', 'Tactician'];
-    const cheaterCount = gameState.round >= 4 ? 2 : 1;
-    const cheaterIndices = new Set();
-    while (cheaterIndices.size < cheaterCount) {
-        cheaterIndices.add(Math.floor(Math.random() * 4));
-    }
-
-    const roundScale = 1 + (gameState.round - 1) * diffPreset.enemyScaleStep;
-    const enemies = enemyClasses.map((clsName, idx) => {
-        const cInfo = CLASSES[clsName];
-        const isCheater = cheaterIndices.has(idx);
-        const cheatObj = isCheater ? CHEAT_TYPES[Math.floor(Math.random() * CHEAT_TYPES.length)] : null;
-        const assignedLane = idx < 2 ? 'TOP' : 'BOT';
-        const spawnY = assignedLane === 'TOP' ? (idx % 2 === 0 ? 0.19 : 0.27) : (idx % 2 === 0 ? 0.81 : 0.73);
-        const spawnX = idx % 2 === 0 ? 0.90 : 0.86;
-        return {
-            idx,
-            team: -1,
-            id: `E${idx + 1}`,
-            name: `RIVAL_0${idx + 1}`,
-            cls: clsName,
-            assignedLane,
-            aim: Math.min(98, Math.round((72 + gameState.round * 2.2) * (isCheater && cheatObj.id === 'aimbot' ? 1.25 : 1))),
-            reflex: Math.min(98, Math.round(73 + gameState.round * 2)),
-            hp: Math.round(cInfo.baseHp * roundScale),
-            maxHp: Math.round(cInfo.baseHp * roundScale),
-            shield: 0,
-            x: spawnX,
-            y: spawnY,
-            spawnX,
-            spawnY,
-            targetX: spawnX,
-            targetY: spawnY,
-            cooldown: 0,
-            healPulseCd: 5.0,
-            speedBoostTimer: 0,
-            respawnTimer: 0,
-            isCheater,
-            cheatType: cheatObj ? cheatObj.id : null,
-            cheatName: cheatObj ? cheatObj.name : 'Clean Firmware',
-            reported: false,
-            inBush: null,
-            stealthed: false,
-            stealthBreakTimer: 0,
-            holdFire: false,
-            ambushMode: false,
-            medRunActive: false,
-            apmHistory: Array(36).fill(215),
-            pktHistory: Array(36).fill(99.6)
+        // --- DIFFICULTY PRESETS ---
+        const DIFFICULTIES = {
+            rookie: { label: 'Rookie Circuit', startCash: 35000, lives: 4, enemyScaleStep: 0.06, heatMult: 0.85 },
+            pro: { label: 'Pro Division', startCash: 25000, lives: 3, enemyScaleStep: 0.085, heatMult: 1.0 },
+            underground: { label: 'High-Stakes Underground', startCash: 18000, lives: 2, enemyScaleStep: 0.11, heatMult: 1.2 }
         };
-    });
 
-    // Shuffle strategy deck & draw 3
-    const shuffledDeck = [...gameState.deck].sort(() => Math.random() - 0.5);
-    const hand = shuffledDeck.slice(0, 3);
-    const drawPile = shuffledDeck.slice(3);
-
-    battle = {
-        timeLeft: 90.0,
-        paused: false,
-        manualPaused: false,
-        scoreAlly: 0,
-        scoreEnemy: 0,
-        suspicion: 0,
-        stance: 'ATTACK',
-        stanceCd: 0,
-        moveCmdCd: 0,
-        lockCmdCd: 0,
-        selectedAllyIdx: -1,
-        inspectedEnemyIdx: 0,
-        timeoutCharges: 2,
-        cardRegenTimer: 0,
-        cardRegenDuration: 5.5,
-        minionSpawnTimer: 3.0,
-        minionWaveCount: 0,
-        minions: [],
-        boss: {
-            active: false,
-            spawnedOnce: false,
-            x: 0.50,
-            y: 0.50,
-            hp: 1650 + gameState.round * 140,
-            maxHp: 1650 + gameState.round * 140,
-            cooldown: 1.5,
-            buffAllyTimer: 0,
-            buffEnemyTimer: 0
-        },
-        counterAudit: {
-            active: false,
-            timer: 3.0,
-            clicks: 0,
-            required: 6,
-            triggeredThisMatch: false
-        },
-        hand,
-        drawPile,
-        allies,
-        enemies,
-        persona,
-        mapName: mapTemplate.name,
-        bgTint: mapTemplate.bgTint,
-        gridColor: mapTemplate.gridColor,
-        jungleBlocks: mapTemplate.jungleBlocks.map(b => ({ ...b })),
-        bridges: [...mapTemplate.bridges],
-        bushes: (mapTemplate.bushes || []).map(b => ({ ...b })),
-        covers: mapTemplate.covers.map(c => ({ ...c })),
-        towers: mapTemplate.towers.map(t => ({ ...t })),
-        cores: [
-            { id: 'CORE_ALLY', team: 1, x: 0.065, y: 0.50, hp: 1600, maxHp: 1600 },
-            { id: 'CORE_RIVAL', team: -1, x: 0.935, y: 0.50, hp: 1600, maxHp: 1600 }
-        ],
-        speedPads: mapTemplate.speedPads.map(s => ({ ...s, cd: 0 })),
-        medStations: mapTemplate.medStations.map(m => ({ ...m, cd: 0 })),
-        projectiles: [],
-        particles: [],
-        floatingTexts: [],
-        buffs: { overclock: 0, empSmoke: 0, siegeBreaker: 0, critBoost: 0, towerSpoof: 0, hiveMindSync: 0 }
-    };
-
-    // Spawn initial minion wave right away
-    spawnMinionWave();
-
-    updateHeaderHUD();
-    renderAllyRoster();
-    renderEnemyRoster();
-    renderStrategyHand();
-    updateStanceButtons();
-    updateSelectionUI();
-
-    document.getElementById('timeout-overlay').classList.add('hidden');
-    document.getElementById('pause-overlay').classList.add('hidden');
-    document.getElementById('counter-audit-overlay').classList.add('hidden');
-    document.getElementById('timeout-charges').textContent = `${battle.timeoutCharges} LEFT`;
-
-    logBattle(`2-Lane MOBA started on ${mapTemplate.name} vs ${rivalName}.`, 'text-cyan-300');
-    logBattle(`Stealth Bushes active in Top/Bot lanes & mid bridges (+35% Ambush Strike).`, 'text-emerald-300');
-
-    if (animFrameId) cancelAnimationFrame(animFrameId);
-    lastTimestamp = performance.now();
-    animFrameId = requestAnimationFrame(battleLoop);
-}
-
-// --- SPAWN 2-LANE CYBER-MINIONS ---
-function spawnMinionWave() {
-    if (!battle) return;
-    battle.minionWaveCount++;
-    AudioEngine.minionWave();
-    const lanes = [
-        { name: 'TOP', y: 0.23 },
-        { name: 'BOT', y: 0.77 }
-    ];
-    lanes.forEach(ln => {
-        for (let i = 0; i < 2; i++) {
-            battle.minions.push({
-                team: 1,
-                lane: ln.name,
-                x: 0.12 - i * 0.025,
-                y: ln.y + (i === 0 ? -0.025 : 0.025),
-                hp: 115,
-                maxHp: 115,
-                dmg: 14,
-                cooldown: 0.4,
-                hijacked: false
-            });
-            battle.minions.push({
-                team: -1,
-                lane: ln.name,
-                x: 0.88 + i * 0.025,
-                y: ln.y + (i === 0 ? -0.025 : 0.025),
-                hp: 115,
-                maxHp: 115,
-                dmg: 14,
-                cooldown: 0.4,
-                hijacked: false
-            });
-        }
-    });
-}
-
-// --- TRIGGER CLASS ULTIMATE ABILITY ([F] OR ROSTER BUTTON) ---
-function triggerUnitUltimate(allyIdx) {
-    if (!battle || battle.paused || battle.counterAudit.active) return;
-    const u = battle.allies[allyIdx];
-    if (!u || u.hp <= 0 || u.ultCharge < 100) {
-        showToast('Ultimate charge not at 100% yet!', 'amber');
-        return;
-    }
-
-    u.ultCharge = 0;
-    u.holdFire = false;
-    AudioEngine.ultimate();
-    spawnParticleBurst(u.x, u.y, CLASSES[u.cls].color, 22);
-
-    if (u.cls === 'Vanguard') {
-        u.aegisShieldTimer = 6.0;
-        u.shield = (u.shield || 0) + 180;
-        spawnFloatingText(u.x, u.y - 0.04, 'AEGIS FIREWALL!', '#38bdf8');
-        logBattle(`[ULTIMATE] ${u.name} activated Aegis Firewall (75% DR + 180 Shield for 6s)!`, 'text-cyan-300');
-    } else if (u.cls === 'Striker') {
-        const livingEnemies = battle.enemies.filter(e => e.hp > 0);
-        let target = livingEnemies[0] || null;
-        let bestDist = 999;
-        livingEnemies.forEach(e => {
-            const d = Math.hypot(e.x - u.x, e.y - u.y);
-            if (d < bestDist) { bestDist = d; target = e; }
-        });
-        if (target) {
-            u.x = Math.max(0.08, Math.min(0.92, target.x - 0.04));
-            u.y = target.y;
-            u.targetX = u.x;
-            u.targetY = u.y;
-            target.hp = Math.max(0, target.hp - 175);
-            spawnParticleBurst(target.x, target.y, '#34d399', 20);
-            spawnFloatingText(target.x, target.y - 0.04, '-175 PHASE DASH!', '#34d399');
-            if (target.hp <= 0) handleUnitElimination(target, u);
-        } else {
-            u.speedBoostTimer = 5.0;
-        }
-        logBattle(`[ULTIMATE] ${u.name} executed Phase Dash strike!`, 'text-emerald-300');
-    } else if (u.cls === 'Sniper') {
-        let bestTarget = null;
-        let lowestHp = 99999;
-        battle.enemies.forEach(e => {
-            if (e.hp > 0 && e.hp < lowestHp) { lowestHp = e.hp; bestTarget = e; }
-        });
-        if (bestTarget) {
-            battle.projectiles.push({
-                x1: u.x, y1: u.y, x2: bestTarget.x, y2: bestTarget.y,
-                color: '#f472b6', life: 0.35, maxLife: 0.35, width: 4.5
-            });
-            bestTarget.hp = Math.max(0, bestTarget.hp - 210);
-            spawnParticleBurst(bestTarget.x, bestTarget.y, '#f472b6', 24);
-            spawnFloatingText(bestTarget.x, bestTarget.y - 0.04, '-210 RAILGUN!', '#f472b6');
-            if (bestTarget.hp <= 0) handleUnitElimination(bestTarget, u);
-        }
-        logBattle(`[ULTIMATE] ${u.name} fired Railgun Piercer across the rift!`, 'text-pink-400');
-    } else if (u.cls === 'Tactician') {
-        battle.allies.forEach(a => {
-            if (a.hp > 0) {
-                a.hp = Math.min(a.maxHp, a.hp + 140);
-                a.speedBoostTimer = 5.0;
-                spawnFloatingText(a.x, a.y - 0.03, '+140 NANO-ULT', '#fbbf24');
+        // --- CLASS DEFINITIONS & VECTOR ICON HELPERS ---
+        const CLASSES = {
+            Vanguard: {
+                name: 'Vanguard',
+                role: 'Frontline Tank',
+                ultName: 'Aegis Firewall',
+                baseHp: 510,
+                baseDmg: 25,
+                range: 0.18,
+                color: '#38bdf8',
+                desc: 'High armor hull that absorbs heavy fire and anchors lane relays.'
+            },
+            Striker: {
+                name: 'Striker',
+                role: 'Agile Skirmisher',
+                ultName: 'Phase Dash',
+                baseHp: 320,
+                baseDmg: 35,
+                range: 0.23,
+                color: '#34d399',
+                desc: 'Fast lane flanker with rapid burst damage and high mobility.'
+            },
+            Sniper: {
+                name: 'Sniper',
+                role: 'Long-Range Marksman',
+                ultName: 'Railgun Piercer',
+                baseHp: 265,
+                baseDmg: 58,
+                range: 0.42,
+                color: '#f472b6',
+                desc: 'Fragile backline railgunner with massive critical strike potential.'
+            },
+            Tactician: {
+                name: 'Tactician',
+                role: 'Support & Nano-Medic',
+                ultName: 'Nano-Overdrive',
+                baseHp: 355,
+                baseDmg: 23,
+                range: 0.28,
+                color: '#fbbf24',
+                desc: 'Periodically emits healing pulses to nearby damaged teammates.'
             }
-        });
-        logBattle(`[ULTIMATE] ${u.name} triggered Nano-Overdrive (+140 HP & Speed to all allies)!`, 'text-amber-300');
-    }
+        };
 
-    renderAllyRoster();
-}
-
-// --- COUNTER-AUDIT DEFENSE QTE ---
-function triggerCounterAuditQTE() {
-    if (!battle || battle.counterAudit.active) return;
-    battle.counterAudit.active = true;
-    battle.counterAudit.timer = 3.0;
-    battle.counterAudit.clicks = 0;
-    battle.counterAudit.triggeredThisMatch = true;
-    AudioEngine.buzzer();
-    document.getElementById('counter-audit-overlay').classList.remove('hidden');
-    updateCounterAuditUI();
-}
-
-function updateCounterAuditUI() {
-    if (!battle) return;
-    const ca = battle.counterAudit;
-    const pct = Math.max(0, (ca.timer / 3.0) * 100);
-    document.getElementById('counter-audit-timer-bar').style.width = `${pct}%`;
-    document.getElementById('counter-audit-progress').textContent = `LOGS WIPED: ${ca.clicks} / ${ca.required} (${Math.max(0, ca.timer).toFixed(1)}s)`;
-}
-
-function handleWipeLogClick() {
-    if (!battle || !battle.counterAudit.active) return;
-    AudioEngine.click();
-    battle.counterAudit.clicks++;
-    updateCounterAuditUI();
-    if (battle.counterAudit.clicks >= battle.counterAudit.required) {
-        battle.counterAudit.active = false;
-        battle.suspicion = 52;
-        document.getElementById('counter-audit-overlay').classList.add('hidden');
-        showToast('LOGS WIPED! Rival referee audit evaded (Heat dropped to 52%).', 'emerald');
-        logBattle('[ANTI-AUDIT] Telemetry logs scrubbed! Rival challenge failed.', 'text-emerald-400');
-    }
-}
-
-function handleEmergencyScramble() {
-    if (!battle || !battle.counterAudit.active) return;
-    if (gameState.cash < 5000 || battle.timeoutCharges <= 0) {
-        showToast('Requires $5,000 Funds and 1 Tactical Timeout charge!', 'rose');
-        return;
-    }
-    gameState.cash -= 5000;
-    battle.timeoutCharges--;
-    document.getElementById('timeout-charges').textContent = `${battle.timeoutCharges} LEFT`;
-    updateHeaderHUD();
-    battle.counterAudit.active = false;
-    battle.suspicion = 35;
-    document.getElementById('counter-audit-overlay').classList.add('hidden');
-    showToast('Emergency Telemetry Scramble deployed (-$5,000, -1 Timeout).', 'amber');
-    logBattle('[ANTI-AUDIT] Emergency scramble masked packet history.', 'text-amber-300');
-}
-
-// --- MAIN SIMULATION LOOP ---
-function battleLoop(timestamp) {
-    if (!battle) return;
-    const rawDt = (timestamp - lastTimestamp) / 1000;
-    lastTimestamp = timestamp;
-    const dt = Math.min(rawDt, 0.05);
-
-    if (battle.counterAudit.active) {
-        battle.counterAudit.timer -= dt;
-        updateCounterAuditUI();
-        if (battle.counterAudit.timer <= 0) {
-            battle.counterAudit.active = false;
-            document.getElementById('counter-audit-overlay').classList.add('hidden');
-            AudioEngine.buzzer();
-            gameState.lives = Math.max(0, gameState.lives - 1);
-            gameState.cash = Math.max(0, gameState.cash - 5000);
-            updateHeaderHUD();
-            showToast('CAUGHT BY RIVAL AUDIT! Lost 1 Integrity Heart & $5,000.', 'rose');
-            endMatch(false, 'Your black-market telemetry spiked to 100% and you failed to scrub logs before the rival coach buzzed the referee!');
-            return;
-        }
-        renderArenaCanvas();
-        animFrameId = requestAnimationFrame(battleLoop);
-        return;
-    }
-
-    if (!battle.paused && !battle.manualPaused) {
-        updateBattleSimulation(dt);
-    }
-
-    renderArenaCanvas();
-    renderTelemetryWaveforms();
-
-    if (battle && battle.timeLeft > 0 && battle.cores[0].hp > 0 && battle.cores[1].hp > 0) {
-        animFrameId = requestAnimationFrame(battleLoop);
-    }
-}
-
-function updateBattleSimulation(dt) {
-    battle.timeLeft -= dt;
-
-    // 1. Spawn Overlord Daemon Boss at 45.0s mark
-    if (!battle.boss.spawnedOnce && battle.timeLeft <= 45.0) {
-        battle.boss.active = true;
-        battle.boss.spawnedOnce = true;
-        AudioEngine.towerDestroy();
-        showToast('NEUTRAL BOSS SPAWNED: OVERLORD DAEMON IN CENTER JUNGLE!', 'amber');
-        logBattle('[OBJECTIVE] OVERLORD DAEMON spawned at center rift! Slay it for +120 Pts & Squad Buff.', 'text-amber-300');
-    }
-
-    // 2. Minion Waves every 14 seconds
-    battle.minionSpawnTimer -= dt;
-    if (battle.minionSpawnTimer <= 0) {
-        battle.minionSpawnTimer = 14.0;
-        spawnMinionWave();
-    }
-
-    // 3. Cooldowns & Buff timers
-    if (battle.stanceCd > 0) battle.stanceCd = Math.max(0, battle.stanceCd - dt);
-    if (battle.moveCmdCd > 0) battle.moveCmdCd = Math.max(0, battle.moveCmdCd - dt);
-    if (battle.lockCmdCd > 0) battle.lockCmdCd = Math.max(0, battle.lockCmdCd - dt);
-
-    Object.keys(battle.buffs).forEach(k => {
-        if (battle.buffs[k] > 0) battle.buffs[k] = Math.max(0, battle.buffs[k] - dt);
-    });
-    if (battle.boss.buffAllyTimer > 0) battle.boss.buffAllyTimer = Math.max(0, battle.boss.buffAllyTimer - dt);
-    if (battle.boss.buffEnemyTimer > 0) battle.boss.buffEnemyTimer = Math.max(0, battle.boss.buffEnemyTimer - dt);
-
-    // Passive suspicion decay (-0.9%/s)
-    if (battle.suspicion > 0) {
-        battle.suspicion = Math.max(0, battle.suspicion - 0.9 * dt);
-    }
-
-    // Strategy Card Regeneration
-    if (battle.hand.length < 3) {
-        battle.cardRegenTimer += dt;
-        if (battle.cardRegenTimer >= battle.cardRegenDuration) {
-            battle.cardRegenTimer = 0;
-            drawNextCard();
-        }
-    } else {
-        battle.cardRegenTimer = 0;
-    }
-
-    // Update Stealth Bush Line-of-Sight states before AI & combat
-    updateStealthStates(battle);
-
-    // 4. Update Allies & Enemies (Respawns, Movement, Steering, Ambush, AI Med-Runs)
-    updateUnitList(battle.allies, battle.enemies, dt, true);
-    updateUnitList(battle.enemies, battle.allies, dt, false);
-
-    // 5. Update Cyber-Minions
-    updateMinions(dt);
-
-    // 6. Update Siege Towers & Nexus Cores (Respects TOWER_SPOOF.DLL)
-    updateTowersAndCores(dt);
-
-    // 7. Update Overlord Daemon Boss
-    updateBoss(dt);
-
-    // 8. Speed Pads & Nano-Med Stations
-    updateMapInteractables(dt);
-
-    // 9. Update Projectiles, Particles & Floating Texts
-    battle.projectiles.forEach(p => p.life -= dt);
-    battle.projectiles = battle.projectiles.filter(p => p.life > 0);
-
-    battle.particles.forEach(pt => {
-        pt.x += pt.vx * dt;
-        pt.y += pt.vy * dt;
-        pt.life -= dt;
-    });
-    battle.particles = battle.particles.filter(pt => pt.life > 0);
-
-    battle.floatingTexts.forEach(ft => {
-        ft.y -= 0.025 * dt;
-        ft.life -= dt;
-    });
-    battle.floatingTexts = battle.floatingTexts.filter(ft => ft.life > 0);
-
-    // 10. Check Core Destruction or Clock End
-    if (battle.cores[1].hp <= 0) {
-        battle.scoreAlly += 300;
-        endMatch(true, 'RIVAL NEXUS CORE DESTROYED! Decisive knockout victory.');
-        return;
-    }
-    if (battle.cores[0].hp <= 0) {
-        battle.scoreEnemy += 300;
-        endMatch(false, 'YOUR NEXUS CORE WAS DESTROYED! Rival squad breached your base.');
-        return;
-    }
-    if (battle.timeLeft <= 0) {
-        battle.timeLeft = 0;
-        const playerWon = battle.scoreAlly >= battle.scoreEnemy;
-        endMatch(playerWon, playerWon
-            ? `Match clock expired! Your squad led ${Math.round(battle.scoreAlly)} to ${Math.round(battle.scoreEnemy)}.`
-            : `Match clock expired! Rival squad led ${Math.round(battle.scoreEnemy)} to ${Math.round(battle.scoreAlly)}.`);
-        return;
-    }
-
-    // 11. Update DOM HUD & Active Buff Pills
-    updateMatchDOM();
-}
-
-// --- STEERING & LANE NAVIGATION AROUND JUNGLE WALLS ---
-function steerAroundJungle(unit, destX, destY) {
-    let targetX = destX;
-    let targetY = destY;
-    const inJungleBand = unit.y > 0.38 && unit.y < 0.62;
-    const destInTop = destY <= 0.38;
-    const destInBot = destY >= 0.62;
-
-    if ((unit.y <= 0.38 && destInBot) || (unit.y >= 0.62 && destInTop) || inJungleBand) {
-        let bestBridgeX = battle.bridges[0];
-        let bestCost = 999;
-        battle.bridges.forEach(bx => {
-            const cost = Math.abs(unit.x - bx) + Math.abs(destX - bx);
-            if (cost < bestCost) {
-                bestCost = cost;
-                bestBridgeX = bx;
+        function getClassSvg(clsName, sizeClass = 'w-4 h-4') {
+            if (clsName === 'Vanguard') {
+                return `<svg class="${sizeClass}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon></svg>`;
             }
-        });
-        if (Math.abs(unit.x - bestBridgeX) > 0.035 && ((unit.y <= 0.38 && destInBot) || (unit.y >= 0.62 && destInTop))) {
-            targetX = bestBridgeX;
-            targetY = 0.50;
-        }
-    }
-    return { tx: targetX, ty: targetY };
-}
-
-function resolveObstacleCollisions(unit) {
-    const r = 0.022;
-    unit.x = Math.max(0.05, Math.min(0.95, unit.x));
-    unit.y = Math.max(0.09, Math.min(0.91, unit.y));
-
-    const obstacles = [...battle.jungleBlocks, ...battle.covers];
-    obstacles.forEach(obs => {
-        const closestX = Math.max(obs.x, Math.min(unit.x, obs.x + obs.w));
-        const closestY = Math.max(obs.y, Math.min(unit.y, obs.y + obs.h));
-        const dx = unit.x - closestX;
-        const dy = unit.y - closestY;
-        const distSq = dx * dx + dy * dy;
-        if (distSq < r * r) {
-            const dist = Math.sqrt(distSq) || 0.001;
-            const overlap = r - dist;
-            unit.x += (dx / dist) * overlap;
-            unit.y += (dy / dist) * overlap;
-        }
-    });
-}
-
-function updateUnitList(units, opponents, dt, isAlly) {
-    units.forEach(u => {
-        // Handle Respawn Timer (8.0s MOBA respawn)
-        if (u.hp <= 0) {
-            if (u.respawnTimer > 0) {
-                u.respawnTimer -= dt;
-                if (u.respawnTimer <= 0) {
-                    u.hp = u.maxHp;
-                    u.shield = 0;
-                    u.x = u.spawnX;
-                    u.y = u.spawnY;
-                    u.targetX = u.spawnX;
-                    u.targetY = u.spawnY;
-                    u.focusEnemyIdx = null;
-                    u.focusTowerId = null;
-                    u.holdFire = false;
-                    u.ambushMode = false;
-                    u.medRunActive = false;
-                    spawnParticleBurst(u.x, u.y, isAlly ? '#38bdf8' : '#f43f5e', 16);
-                    spawnFloatingText(u.x, u.y - 0.03, 'RESPAWNED!', isAlly ? '#38bdf8' : '#fb7185');
-                    logBattle(`${u.name} respawned at base nexus.`, isAlly ? 'text-cyan-300' : 'text-slate-400');
-                }
+            if (clsName === 'Striker') {
+                return `<svg class="${sizeClass}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 22 12 12 22 2 12 12 2"></polygon></svg>`;
             }
-            return;
+            if (clsName === 'Sniper') {
+                return `<svg class="${sizeClass}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 3 22 20 2 20 12 3"></polygon></svg>`;
+            }
+            return `<svg class="${sizeClass}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"></polygon></svg>`;
         }
 
-        if (u.speedBoostTimer > 0) u.speedBoostTimer = Math.max(0, u.speedBoostTimer - dt);
-        if (u.aegisShieldTimer > 0) u.aegisShieldTimer = Math.max(0, u.aegisShieldTimer - dt);
+        // --- 2-LANE MOBA MAP TEMPLATES ---
+        const MOBA_MAPS = [
+            {
+                name: 'NEON RIFT (SIEGE TOWERS)',
+                bgTint: '#060c18',
+                gridColor: 'rgba(6, 182, 212, 0.07)',
+                jungleBlocks: [
+                    { x: 0.14, y: 0.41, w: 0.11, h: 0.18 },
+                    { x: 0.33, y: 0.41, w: 0.13, h: 0.18 },
+                    { x: 0.54, y: 0.41, w: 0.13, h: 0.18 },
+                    { x: 0.75, y: 0.41, w: 0.11, h: 0.18 }
+                ],
+                bridges: [0.29, 0.50, 0.71],
+                covers: [
+                    { x: 0.25, y: 0.15, w: 0.022, h: 0.14 },
+                    { x: 0.728, y: 0.15, w: 0.022, h: 0.14 },
+                    { x: 0.25, y: 0.71, w: 0.022, h: 0.14 },
+                    { x: 0.728, y: 0.71, w: 0.022, h: 0.14 }
+                ],
+                towers: [
+                    { id: 'T1', code: 'ALLY TOP', lane: 'TOP', team: 1, x: 0.33, y: 0.23, hp: 900, maxHp: 900 },
+                    { id: 'T2', code: 'RIVAL TOP', lane: 'TOP', team: -1, x: 0.67, y: 0.23, hp: 900, maxHp: 900 },
+                    { id: 'T3', code: 'ALLY BOT', lane: 'BOT', team: 1, x: 0.33, y: 0.77, hp: 900, maxHp: 900 },
+                    { id: 'T4', code: 'RIVAL BOT', lane: 'BOT', team: -1, x: 0.67, y: 0.77, hp: 900, maxHp: 900 }
+                ],
+                speedPads: [
+                    { x: 0.29, y: 0.50, r: 0.042 },
+                    { x: 0.71, y: 0.50, r: 0.042 }
+                ],
+                medStations: [
+                    { x: 0.50, y: 0.23 },
+                    { x: 0.50, y: 0.50 },
+                    { x: 0.50, y: 0.77 }
+                ]
+            },
+            {
+                name: 'REACTOR CANYON (SIEGE TOWERS)',
+                bgTint: '#06101d',
+                gridColor: 'rgba(56, 189, 248, 0.08)',
+                jungleBlocks: [
+                    { x: 0.16, y: 0.40, w: 0.16, h: 0.20 },
+                    { x: 0.41, y: 0.40, w: 0.18, h: 0.20 },
+                    { x: 0.68, y: 0.40, w: 0.16, h: 0.20 }
+                ],
+                bridges: [0.365, 0.635],
+                covers: [
+                    { x: 0.485, y: 0.14, w: 0.025, h: 0.15 },
+                    { x: 0.485, y: 0.71, w: 0.025, h: 0.15 }
+                ],
+                towers: [
+                    { id: 'T1', code: 'ALLY TOP', lane: 'TOP', team: 1, x: 0.31, y: 0.22, hp: 950, maxHp: 950 },
+                    { id: 'T2', code: 'RIVAL TOP', lane: 'TOP', team: -1, x: 0.69, y: 0.22, hp: 950, maxHp: 950 },
+                    { id: 'T3', code: 'ALLY BOT', lane: 'BOT', team: 1, x: 0.31, y: 0.78, hp: 950, maxHp: 950 },
+                    { id: 'T4', code: 'RIVAL BOT', lane: 'BOT', team: -1, x: 0.69, y: 0.78, hp: 950, maxHp: 950 }
+                ],
+                speedPads: [
+                    { x: 0.22, y: 0.23, r: 0.042 },
+                    { x: 0.22, y: 0.77, r: 0.042 }
+                ],
+                medStations: [
+                    { x: 0.50, y: 0.23 },
+                    { x: 0.50, y: 0.50 },
+                    { x: 0.50, y: 0.77 }
+                ]
+            }
+        ];
 
-        // Passive Ultimate Charge Gain (+5%/s)
-        if (isAlly && u.ultCharge < 100) {
-            u.ultCharge = Math.min(100, u.ultCharge + 5.0 * dt);
-        }
-
-        // Tactician Aura Heal
-        if (u.cls === 'Tactician') {
-            u.healPulseCd -= dt;
-            if (u.healPulseCd <= 0) {
-                u.healPulseCd = 4.5;
-                units.forEach(ally => {
-                    if (ally.hp > 0 && ally.hp < ally.maxHp && Math.hypot(ally.x - u.x, ally.y - u.y) < 0.24) {
-                        ally.hp = Math.min(ally.maxHp, ally.hp + 48);
-                        spawnFloatingText(ally.x, ally.y - 0.025, '+48', '#34d399');
+        // --- STRATEGY CARDS (STANDARD + ILLEGAL BLACK MARKET) ---
+        const STANDARD_CARDS = [
+            {
+                id: 'med_run',
+                name: 'Med-Run Retreat',
+                isIllegal: false,
+                cost: 4000,
+                desc: 'Orders selected unit (or lowest-HP ally) to sprint to nearest active Nano-Med Station.',
+                play: (st) => {
+                    let runner = (st.selectedAllyIdx !== -1 && st.allies[st.selectedAllyIdx] && st.allies[st.selectedAllyIdx].hp > 0)
+                        ? st.allies[st.selectedAllyIdx]
+                        : null;
+                    if (!runner) {
+                        const living = st.allies.filter(a => a.hp > 0);
+                        living.sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp));
+                        runner = living[0] || null;
                     }
-                });
-            }
-        }
-
-        const cInfo = CLASSES[u.cls];
-        let destX = u.targetX;
-        let destY = u.targetY;
-
-        if (isAlly) {
-            // SNEAK UP Bush Ambush hold-fire state
-            if (u.ambushMode && u.holdFire) {
-                if (u.inBush) {
-                    const closeOpp = opponents.find(o => o.hp > 0 && Math.hypot(o.x - u.x, o.y - u.y) <= cInfo.range * 0.85);
-                    if (closeOpp) {
-                        u.holdFire = false;
-                        u.ambushMode = false;
-                        logBattle(`[AMBUSH] ${u.name} sprung an Ambush Strike from ${u.inBush.lane} bush!`, 'text-emerald-400');
+                    const activeMeds = st.medStations.filter(m => m.active);
+                    if (runner && activeMeds.length > 0) {
+                        let bestMed = activeMeds[0];
+                        let bestDist = 999;
+                        activeMeds.forEach(m => {
+                            const d = Math.hypot(m.x - runner.x, m.y - runner.y);
+                            if (d < bestDist) { bestDist = d; bestMed = m; }
+                        });
+                        runner.targetX = bestMed.x;
+                        runner.targetY = bestMed.y;
+                        runner.focusEnemyIdx = null;
+                        runner.focusTowerId = null;
+                        runner.speedBoostTimer = Math.max(runner.speedBoostTimer, 3.5);
+                        spawnFloatingText(runner.x, runner.y - 0.035, 'MED RUN!', '#34d399');
+                        addBattleLog('SHOT-CALL', `${runner.name} sprinting to nearest Nano-Med Station!`, 'text-emerald-300');
+                    } else if (runner) {
+                        runner.targetX = 0.09;
+                        runner.targetY = runner.assignedLane === 'TOP' ? 0.22 : 0.78;
+                        runner.focusEnemyIdx = null;
+                        runner.focusTowerId = null;
+                        runner.speedBoostTimer = Math.max(runner.speedBoostTimer, 3.0);
+                        addBattleLog('SHOT-CALL', `No active Med Station—${runner.name} falling back to base!`, 'text-amber-300');
                     }
                 }
-            }
-
-            if (battle.stance === 'RETREAT') {
-                destX = u.spawnX;
-                destY = u.spawnY;
-                u.holdFire = false;
-            } else if (battle.stance === 'HOLD') {
-                // Hold current position
-            } else if (u.focusEnemyIdx !== null && opponents[u.focusEnemyIdx] && opponents[u.focusEnemyIdx].hp > 0 && isUnitVisibleToTeam(opponents[u.focusEnemyIdx], 1, battle)) {
-                const locked = opponents[u.focusEnemyIdx];
-                const d = Math.hypot(locked.x - u.x, locked.y - u.y);
-                if (d > cInfo.range * 0.85) {
-                    destX = locked.x;
-                    destY = locked.y;
-                }
-            } else if (u.focusTowerId !== null) {
-                const tw = battle.towers.find(t => t.id === u.focusTowerId && t.hp > 0);
-                if (tw) {
-                    const d = Math.hypot(tw.x - u.x, tw.y - u.y);
-                    if (d > cInfo.range * 0.85) {
-                        destX = tw.x;
-                        destY = tw.y;
-                    }
-                } else {
-                    u.focusTowerId = null;
-                }
-            } else if (Math.hypot(u.targetX - u.x, u.targetY - u.y) < 0.025 && !u.ambushMode) {
-                const laneY = u.assignedLane === 'TOP' ? 0.23 : 0.77;
-                if (battle.boss.active && battle.boss.hp > 0 && battle.stance === 'ATTACK' && u.idx === 1) {
-                    destX = 0.44;
-                    destY = 0.50;
-                } else if (battle.stance === 'PUSH' || battle.stance === 'ATTACK') {
-                    const enemyLaneTower = battle.towers.find(t => t.team === -1 && t.lane === u.assignedLane && t.hp > 0);
-                    if (enemyLaneTower) {
-                        destX = enemyLaneTower.x - cInfo.range * 0.78;
-                        destY = laneY + (u.idx % 2 === 0 ? -0.04 : 0.04);
-                    } else {
-                        destX = 0.84;
-                        destY = 0.50 + (u.assignedLane === 'TOP' ? -0.07 : 0.07);
-                    }
-                }
-            }
-        } else {
-            // --- UPGRADED RIVAL AI TACTICS ---
-            const persona = battle.persona;
-            const hpRatio = u.hp / u.maxHp;
-
-            // 1. AI Med-Runs: Injured enemy units (< 40% HP) disengage & sprint to nearest active Nano-Med Station
-            if (hpRatio < 0.40) {
-                const activeMeds = battle.medStations.filter(m => m.cd <= 0);
-                if (activeMeds.length > 0) {
-                    let bestMed = activeMeds[0];
-                    let bestDist = 999;
-                    activeMeds.forEach(m => {
-                        const d = Math.hypot(m.x - u.x, m.y - u.y);
-                        if (d < bestDist) { bestDist = d; bestMed = m; }
+            },
+            {
+                id: 'core_rush',
+                name: 'All-In Core Rush',
+                isIllegal: false,
+                cost: 5200,
+                desc: 'All 4 allies ignore lanes & sprint to focus the weakest Rival Tower or exposed Core (7s).',
+                play: (st) => {
+                    st.directives.coreRush = 7.0;
+                    st.directives.splitPush = 0;
+                    st.directives.baitKite = 0;
+                    st.directives.daemonContest = 0;
+                    const rivalTowers = st.towers.filter(t => t.team === -1 && t.hp > 0).sort((a, b) => a.hp - b.hp);
+                    const rivalCore = st.cores.find(c => c.team === -1 && c.hp > 0 && isCoreExposed(-1));
+                    const targetObj = rivalTowers[0] || rivalCore;
+                    st.allies.forEach(a => {
+                        if (a.hp > 0) {
+                            a.targetX = null;
+                            a.targetY = null;
+                            a.focusEnemyIdx = null;
+                            a.focusTowerId = targetObj ? targetObj.id : null;
+                            a.speedBoostTimer = Math.max(a.speedBoostTimer, 2.5);
+                        }
                     });
-                    u.medRunActive = true;
-                    u.holdFire = false;
-                    u.ambushMode = false;
-                    destX = bestMed.x;
-                    destY = bestMed.y;
+                    addBattleLog('SHOT-CALL', `ALL-IN CORE RUSH! Squad rushing ${targetObj ? targetObj.code : 'Rival Base'}!`, 'text-cyan-300');
+                }
+            },
+            {
+                id: 'focus_carry',
+                name: 'Focus The Carry',
+                isIllegal: false,
+                cost: 4800,
+                desc: 'Locks all 4 allies onto the highest-damage rival unit until eliminated.',
+                play: (st) => {
+                    const livingEnemies = st.enemies.filter(e => e.hp > 0).sort((a, b) => b.dmg - a.dmg);
+                    const carry = livingEnemies[0];
+                    if (carry) {
+                        st.inspectedEnemyIdx = carry.idx;
+                        st.allies.forEach(a => {
+                            if (a.hp > 0) {
+                                a.targetX = null;
+                                a.targetY = null;
+                                a.focusTowerId = null;
+                                a.focusEnemyIdx = carry.idx;
+                            }
+                        });
+                        spawnFloatingText(carry.x, carry.y - 0.04, 'TARGET LOCKED!', '#fb7185');
+                        addBattleLog('SHOT-CALL', `FOCUS THE CARRY! All allies locked onto ${carry.code} (${carry.cls})!`, 'text-rose-300');
+                    } else {
+                        addBattleLog('SHOT-CALL', 'No living rival heroes to lock—pushing lanes!', 'text-slate-300');
+                    }
+                }
+            },
+            {
+                id: 'split_push',
+                name: '1-3-1 Split Push',
+                isIllegal: false,
+                cost: 4600,
+                desc: 'Sends your Striker solo to the opposite lane tower while the other 3 group main lane (8s).',
+                play: (st) => {
+                    st.directives.splitPush = 8.0;
+                    st.directives.coreRush = 0;
+                    st.directives.baitKite = 0;
+                    st.directives.daemonContest = 0;
+                    const striker = st.allies.find(a => a.hp > 0 && a.cls === 'Striker') || st.allies.find(a => a.hp > 0);
+                    const splitLane = striker ? (striker.assignedLane === 'TOP' ? 'BOT' : 'TOP') : 'BOT';
+                    const mainLane = splitLane === 'TOP' ? 'BOT' : 'TOP';
+                    const splitTower = st.towers.find(t => t.team === -1 && t.hp > 0 && t.lane === splitLane) || st.towers.find(t => t.team === -1 && t.hp > 0);
+                    const mainTower = st.towers.find(t => t.team === -1 && t.hp > 0 && t.lane === mainLane) || splitTower;
+
+                    st.allies.forEach(a => {
+                        if (a.hp <= 0) return;
+                        a.targetX = null;
+                        a.targetY = null;
+                        a.focusEnemyIdx = null;
+                        if (striker && a.idx === striker.idx) {
+                            a.assignedLane = splitLane;
+                            a.focusTowerId = splitTower ? splitTower.id : null;
+                            a.speedBoostTimer = Math.max(a.speedBoostTimer, 3.0);
+                        } else {
+                            a.assignedLane = mainLane;
+                            a.focusTowerId = mainTower ? mainTower.id : null;
+                        }
+                    });
+                    addBattleLog('SHOT-CALL', `1-3-1 SPLIT PUSH! ${striker ? striker.name : 'Flanker'} splitting ${splitLane}, 3 grouping ${mainLane}!`, 'text-amber-300');
+                }
+            },
+            {
+                id: 'bridge_rotate',
+                name: 'Bridge Rotate',
+                isIllegal: false,
+                cost: 4200,
+                desc: 'Orders all 4 players to cross center bridges & swap lanes (Top ↔ Bot) with a speed burst.',
+                play: (st) => {
+                    st.directives.coreRush = 0;
+                    st.directives.splitPush = 0;
+                    st.directives.baitKite = 0;
+                    st.directives.daemonContest = 0;
+                    st.allies.forEach((a, idx) => {
+                        if (a.hp <= 0) return;
+                        const newLane = a.assignedLane === 'TOP' ? 'BOT' : 'TOP';
+                        a.assignedLane = newLane;
+                        a.focusEnemyIdx = null;
+                        a.focusTowerId = null;
+                        a.targetX = 0.50 + ((idx % 2 === 0) ? -0.04 : 0.04);
+                        a.targetY = newLane === 'TOP' ? 0.23 : 0.77;
+                        a.speedBoostTimer = Math.max(a.speedBoostTimer, 3.0);
+                    });
+                    addBattleLog('SHOT-CALL', 'BRIDGE ROTATE! Squad swapping lanes across center bridges!', 'text-sky-300');
+                }
+            },
+            {
+                id: 'bait_kite',
+                name: 'Bait & Kite',
+                isIllegal: false,
+                cost: 4500,
+                desc: 'Pulls all 4 units back toward your Siege Towers while firing at pursuing enemies (6s).',
+                play: (st) => {
+                    st.directives.baitKite = 6.0;
+                    st.directives.coreRush = 0;
+                    st.directives.splitPush = 0;
+                    st.directives.daemonContest = 0;
+                    st.allies.forEach(a => {
+                        if (a.hp <= 0) return;
+                        a.targetX = null;
+                        a.targetY = null;
+                        a.focusEnemyIdx = null;
+                        a.focusTowerId = null;
+                        a.speedBoostTimer = Math.max(a.speedBoostTimer, 2.5);
+                    });
+                    addBattleLog('SHOT-CALL', 'BAIT & KITE! Squad kiting backward into allied turret range!', 'text-indigo-300');
+                }
+            },
+            {
+                id: 'daemon_contest',
+                name: 'Daemon Contest',
+                isIllegal: false,
+                cost: 5000,
+                desc: 'Rallies all 4 players to the center intersection to contest & burn Overlord Daemon.',
+                play: (st) => {
+                    st.directives.daemonContest = 8.0;
+                    st.directives.coreRush = 0;
+                    st.directives.splitPush = 0;
+                    st.directives.baitKite = 0;
+                    st.allies.forEach((a, idx) => {
+                        if (a.hp <= 0) return;
+                        a.focusEnemyIdx = null;
+                        if (st.daemonBoss && st.daemonBoss.hp > 0) {
+                            a.focusTowerId = st.daemonBoss.id;
+                            a.targetX = null;
+                            a.targetY = null;
+                        } else {
+                            a.focusTowerId = null;
+                            a.targetX = 0.48 + (idx % 2) * 0.04;
+                            a.targetY = 0.46 + Math.floor(idx / 2) * 0.08;
+                        }
+                        a.speedBoostTimer = Math.max(a.speedBoostTimer, 2.5);
+                    });
+                    addBattleLog('SHOT-CALL', 'DAEMON CONTEST! Entire squad converging on center boss pit!', 'text-purple-300');
+                }
+            }
+        ];
+
+        const ILLEGAL_CARDS = [
+            {
+                id: 'kernel_aim',
+                name: 'KERNEL_AIM.EXE',
+                isIllegal: true,
+                riskLabel: 'MED RISK',
+                cost: 9500,
+                heat: 28,
+                desc: 'ILLEGAL: +85% Damage & 100% Critical Hits for 6.5s.',
+                play: (st) => {
+                    st.buffs.illAim = Math.max(st.buffs.illAim, 6.5);
+                    addBattleLog('EXPLOIT', 'KERNEL_AIM.EXE injected (+85% DMG & guaranteed Crits)!', 'text-rose-400');
+                }
+            },
+            {
+                id: 'lag_switch',
+                name: 'LAG_SWITCH.SYS',
+                isIllegal: true,
+                riskLabel: 'HIGH RISK',
+                cost: 11000,
+                heat: 35,
+                desc: 'ILLEGAL: Freezes all enemy units in packet-loss stasis for 4.0s.',
+                play: (st) => {
+                    st.enemies.forEach(e => {
+                        if (e.hp > 0) e.stunTimer = Math.max(e.stunTimer, 4.0);
+                    });
+                    addBattleLog('EXPLOIT', 'LAG_SWITCH.SYS flooded rival router (4s Freeze)!', 'text-rose-400');
+                }
+            },
+            {
+                id: 'ghost_spoof',
+                name: 'GHOST_SPOOF.DLL',
+                isIllegal: true,
+                riskLabel: 'MED RISK',
+                cost: 10500,
+                heat: 30,
+                desc: 'ILLEGAL: Allies turn untargetable (95% dodge) & regen +65 HP/s for 5.5s.',
+                play: (st) => {
+                    st.buffs.illGhost = Math.max(st.buffs.illGhost, 5.5);
+                    addBattleLog('EXPLOIT', 'GHOST_SPOOF.DLL masked ally hitboxes & regened +65 HP/s!', 'text-rose-400');
+                }
+            },
+            {
+                id: 'stim_inject',
+                name: 'STIM_INJECT.BIN',
+                isIllegal: true,
+                riskLabel: 'LOW RISK',
+                cost: 8500,
+                heat: 22,
+                desc: 'ILLEGAL: Wipes 100% Tiredness & grants +60% Move/Fire Speed for 8s.',
+                play: (st) => {
+                    st.allies.forEach(a => { a.tiredness = 0; recalcAllyStats(a); });
+                    st.buffs.illStim = Math.max(st.buffs.illStim, 8.0);
+                    addBattleLog('EXPLOIT', 'STIM_INJECT.BIN wiped 100% Tiredness (+60% SPD/Fire Rate)!', 'text-rose-400');
+                }
+            },
+            {
+                id: 'chrono_desync',
+                name: 'CHRONO_DESYNC.ROM',
+                isIllegal: true,
+                riskLabel: 'HIGH RISK',
+                cost: 13500,
+                heat: 38,
+                desc: 'ILLEGAL: Instantly revives all downed allies at 100% HP & restores +150 HP to squad.',
+                play: (st) => {
+                    st.allies.forEach((a, idx) => {
+                        const isTop = idx % 2 === 0;
+                        const laneY = isTop ? 0.20 + (idx * 0.04) : 0.74 + ((idx - 1) * 0.04);
+                        if (a.hp <= 0) {
+                            a.hp = a.maxHp;
+                            a.x = 0.11;
+                            a.y = laneY;
+                            a.respawnTimer = 0;
+                            a.stunTimer = 0;
+                        } else {
+                            a.hp = Math.min(a.maxHp, a.hp + 150);
+                        }
+                    });
+                    addBattleLog('EXPLOIT', 'CHRONO_DESYNC.ROM bypassed revive timers & restored squad HP!', 'text-rose-400');
+                }
+            }
+        ];
+
+        const ALL_CARD_MAP = {};
+        [...STANDARD_CARDS, ...ILLEGAL_CARDS].forEach(c => ALL_CARD_MAP[c.id] = c);
+
+        // --- MANAGER PASSIVES ---
+        const MANAGER_PASSIVES = [
+            { id: 'regen_clk', name: 'Neural Deck Cycler', cost: 6500, maxLvl: 3, desc: 'Reduces Strategy Card regeneration time by 1.5s per rank.' },
+            { id: 'bio_gel', name: 'Cryo-Recovery Pods', cost: 6000, maxLvl: 3, desc: 'Reduces Tiredness buildup during matches by 15% per rank.' },
+            { id: 'bounty_net', name: 'League Whistleblower', cost: 7500, maxLvl: 3, desc: 'Increases successful CALL BS! bounties by +$3,500 per rank.' },
+            { id: 'obfuscator', name: 'Packet Obfuscator [ILLEGAL]', cost: 9000, maxLvl: 3, isIllegal: true, desc: 'Reduces Rival Coach Suspicion gained from illegal cards by 22% per rank.' }
+        ];
+
+        // --- CHEAT SIGNATURES FOR BS CALLS ---
+        const CHEAT_TYPES = [
+            { id: 'AIMBOT', label: 'Aimbot / APM Macro Spike', desc: 'APM exceeds 580+ with snappy aim laser & rapid burst.' },
+            { id: 'DMG_HACK', label: '2.4x Damage Packet Injection', desc: 'Unsigned packets multiplying weapon output.' },
+            { id: 'WALLHACK', label: 'Wallhack / Clip-Ray Vision', desc: 'Tracks and shoots targets directly through solid cover.' },
+            { id: 'REGEN_HACK', label: 'Illegal HP Regen Script', desc: 'Unauthorized self-healing outside Tactician pulses.' }
+        ];
+
+        // --- 8 RIVAL TEAMS & COACH AI PERSONAS ---
+        const RIVAL_TEAMS = [
+            'NEON VORTEX', 'ZERO LATENCY', 'PHANTOM SYNDICATE', 'CHROME JACKALS',
+            'OVERCLOCK ZERO', 'APEX GLITCH', 'VOID PROTOCOL', 'TITAN FINALISTS'
+        ];
+
+        const RIVAL_PERSONAS = [
+            { title: 'AGGRESSIVE PUSHER', desc: 'Rushes lane Siege Towers early with relentless forward pressure.', speedMult: 1.12, fireMult: 1.05, heatDecayMult: 1.0 },
+            { title: 'TRIGGER-HAPPY AUDITOR', desc: 'Monitors telemetry closely—your illegal cards generate +25% heat.', speedMult: 1.0, fireMult: 1.0, heatDecayMult: 0.65, heatGainMult: 1.25 },
+            { title: 'DEFENSIVE TURTLE', desc: 'Reinforced Siege Towers (+20% HP) and disciplined lane holds.', speedMult: 0.92, fireMult: 1.08, towerHpMult: 1.20, heatDecayMult: 1.0 },
+            { title: 'HEAVY OVERCLOCKER', desc: 'Deploys +1 extra cheater slot with rapid burst fire rates.', speedMult: 1.05, fireMult: 1.15, extraCheater: true, heatDecayMult: 1.1 },
+            { title: 'BRIDGE SKIRMISHER', desc: 'High mobility rotations across center bridges and med stations.', speedMult: 1.18, fireMult: 1.02, heatDecayMult: 1.0 },
+            { title: 'TELEMETRY PARANOID', desc: 'Suspicion cools down 40% slower—time your black-market exploits carefully.', speedMult: 1.04, fireMult: 1.08, heatDecayMult: 0.60 },
+            { title: 'DAEMON HUNTER', desc: 'Prioritizes mid-lane pressure and high-damage railgun volleys.', speedMult: 1.08, fireMult: 1.14, heatDecayMult: 0.95 },
+            { title: 'CHAMPIONSHIP DYNASTY', desc: 'Elite all-around macro, reinforced structures, and strict anti-cheat.', speedMult: 1.12, fireMult: 1.15, towerHpMult: 1.15, heatGainMult: 1.20, heatDecayMult: 0.75 }
+        ];
+
+        const PROSPECT_NAMES = [
+            'KAI "ZERO"', 'NOVA_X', 'VEX', 'CIPHER', 'JINX-7', 'ECHO', 'BLITZ',
+            'RAVEN', 'ORION', 'PULSE', 'SPECTRE', 'KRONOS', 'VALKYRIE', 'GLITCH'
+        ];
+
+        // --- GLOBAL GAME STATE ---
+        const state = {
+            difficulty: 'pro',
+            onMainMenu: true,
+            round: 1,
+            maxRounds: 8,
+            cash: 25000,
+            lives: 3,
+            morale: 100,
+            wins: 0,
+            bsCaughtCount: 0,
+            illegalUsedTotal: 0,
+            illegalUsedThisMatch: 0,
+            nextMatchEnemyBoost: 0,
+            nextMatchAllyDmgBonus: 0,
+            hqTab: 'roster',
+            ruleTab: 0,
+
+            // Roster & Deck
+            roster: [],
+            marketPool: [],
+            scoutingMarketIdx: null,
+            scoutingRosterIdx: 0,
+            deck: ['core_rush', 'focus_carry', 'med_run', 'bridge_rotate'],
+            drawPile: [],
+            discardPile: [],
+            hand: [],
+            handRegenTimer: 0,
+            passives: { regen_clk: 0, bio_gel: 0, bounty_net: 0, obfuscator: 0 },
+
+            // Live Match State
+            inBattle: false,
+            paused: false,
+            timeoutActive: false,
+            timeoutCharges: 2,
+            matchTime: 90.0,
+            scoreAlly: 0,
+            scoreEnemy: 0,
+            selectedAllyIdx: -1, // -1 = entire squad
+            inspectedEnemyIdx: 0,
+            moveOrderCd: 0,
+            targetOrderCd: 0,
+            stanceOrderCd: 0,
+            directives: { coreRush: 0, splitPush: 0, baitKite: 0, daemonContest: 0 },
+            suspicion: 0,
+            heartbeatTimer: 0,
+            laserSoundTimer: 0,
+            currentMap: null,
+            currentPersona: RIVAL_PERSONAS[0],
+            jungleBlocks: [],
+            bridges: [],
+            covers: [],
+            towers: [],
+            cores: [],
+            minions: [],
+            minionWaveTimer: 3.0,
+            speedPads: [],
+            medStations: [],
+            allies: [],
+            enemies: [],
+            projectiles: [],
+            particles: [],
+            floatingTexts: [],
+            railgunBeams: [],
+            logs: [],
+            buffs: { overclock: 0, killbox: 0, smoke: 0, illAim: 0, illGhost: 0, illStim: 0, daemonOverdrive: 0 },
+
+            // Neutral Jungle Boss (Overlord Daemon)
+            daemonBoss: null,
+            daemonSpawned: false,
+
+            // Counter-Audit Defense QTE
+            counterAuditActive: false,
+            counterAuditUsedThisMatch: false,
+            counterAuditTimer: 3.0,
+            counterAuditClicks: 0,
+
+            // BS Modal Selection
+            bsSelectedTarget: 0,
+            bsSelectedCheat: 'AIMBOT',
+
+            // Press Conference Queue
+            pressQuestions: [],
+            pressIdx: 0
+        };
+
+        // --- INITIALIZATION ---
+        function createPlayer(name, clsName, reaction, gameSense) {
+            return {
+                id: 'p_' + Math.random().toString(36).slice(2, 8),
+                name,
+                cls: clsName,
+                reaction,
+                gameSense,
+                tiredness: 0,
+                salary: Math.round((reaction + gameSense) * 38)
+            };
+        }
+
+        function initNewSeason() {
+            const preset = DIFFICULTIES[state.difficulty] || DIFFICULTIES.pro;
+            state.onMainMenu = false;
+            document.getElementById('main-menu-view').classList.add('hidden');
+
+            state.round = 1;
+            state.cash = preset.startCash;
+            state.lives = preset.lives;
+            state.morale = 100;
+            state.wins = 0;
+            state.bsCaughtCount = 0;
+            state.illegalUsedTotal = 0;
+            state.nextMatchEnemyBoost = 0;
+            state.nextMatchAllyDmgBonus = 0;
+            state.passives = { regen_clk: 0, bio_gel: 0, bounty_net: 0, obfuscator: 0 };
+            state.deck = ['core_rush', 'focus_carry', 'med_run', 'bridge_rotate'];
+            state.drawPile = [];
+            state.discardPile = [];
+            state.hand = [];
+
+            state.roster = [
+                createPlayer('KAI "ZERO"', 'Vanguard', 76, 82),
+                createPlayer('NOVA_X', 'Striker', 86, 74),
+                createPlayer('CIPHER', 'Sniper', 84, 88),
+                createPlayer('ECHO', 'Tactician', 74, 85)
+            ];
+
+            generateMarketPool();
+            startMatchRound();
+        }
+
+        function returnToMainMenu() {
+            state.inBattle = false;
+            state.paused = false;
+            state.timeoutActive = false;
+            state.counterAuditActive = false;
+            state.onMainMenu = true;
+            document.getElementById('battle-view').classList.add('hidden');
+            document.getElementById('hq-view').classList.add('hidden');
+            document.getElementById('hq-view').classList.remove('flex');
+            document.getElementById('bs-modal').classList.add('hidden');
+            document.getElementById('press-modal').classList.add('hidden');
+            document.getElementById('gameover-modal').classList.add('hidden');
+            document.getElementById('counter-audit-overlay').classList.add('hidden');
+            document.getElementById('pause-overlay').classList.add('hidden');
+            document.getElementById('main-menu-view').classList.remove('hidden');
+        }
+
+        function generateMarketPool() {
+            state.marketPool = [];
+            const clsKeys = Object.keys(CLASSES);
+            for (let i = 0; i < 4; i++) {
+                const name = PROSPECT_NAMES[Math.floor(Math.random() * PROSPECT_NAMES.length)] + '-' + (10 + Math.floor(Math.random() * 89));
+                const cls = clsKeys[i % clsKeys.length];
+                const boost = Math.min(14, state.round * 2);
+                const r = Math.min(98, 64 + boost + Math.floor(Math.random() * 20));
+                const g = Math.min(98, 64 + boost + Math.floor(Math.random() * 20));
+                state.marketPool.push(createPlayer(name, cls, r, g));
+            }
+        }
+
+        // --- STAT SCALING & DUO SYNERGY HELPERS ---
+        function getLaneDuoSynergy(unit) {
+            if (!state.inBattle || !state.allies) return { rangeBonus: 0, speedBonus: 0, label: '' };
+            const laneAllies = state.allies.filter(a => a.hp > 0 && a.assignedLane === unit.assignedLane);
+            const hasVanguard = laneAllies.some(a => a.cls === 'Vanguard');
+            const hasSniper = laneAllies.some(a => a.cls === 'Sniper');
+            const hasStriker = laneAllies.some(a => a.cls === 'Striker');
+            const hasTactician = laneAllies.some(a => a.cls === 'Tactician');
+
+            let rangeBonus = 0;
+            let speedBonus = 0;
+            let tags = [];
+            if (hasVanguard && hasSniper && unit.cls === 'Sniper') {
+                rangeBonus = 0.10;
+                tags.push('SPOTTER +10% RNG');
+            }
+            if (hasStriker && hasTactician && (unit.cls === 'Striker' || unit.cls === 'Tactician')) {
+                speedBonus = 0.10;
+                tags.push('VANGUARD PACE +10% SPD');
+            }
+            return { rangeBonus, speedBonus, label: tags.join(' • ') };
+        }
+
+        function getEffectiveStats(player, tempStim = false) {
+            const fatigueFactor = tempStim ? 1.0 : Math.max(0.45, 1 - (player.tiredness / 100) * 0.55);
+            const moraleFactor = 0.92 + (state.morale / 100) * 0.14;
+            const effReaction = Math.round(player.reaction * fatigueFactor * moraleFactor);
+            const effSense = Math.round(player.gameSense * fatigueFactor * moraleFactor);
+
+            const clsData = CLASSES[player.cls];
+            const maxHp = Math.round(clsData.baseHp + effSense * 1.4);
+            const moveSpeed = 0.046 + (effReaction / 100) * 0.050;
+            const fireCd = Math.max(0.95, 2.45 - (effReaction / 100) * 1.15);
+            const dmg = Math.round((clsData.baseDmg + effSense * 0.22) * (1 + state.nextMatchAllyDmgBonus));
+            const critChance = Math.min(0.45, 0.06 + (effSense / 100) * 0.24);
+
+            return { effReaction, effSense, maxHp, moveSpeed, fireCd, dmg, critChance, range: clsData.range };
+        }
+
+        function recalcAllyStats(unit) {
+            const tempStim = state.buffs.illStim > 0;
+            const st = getEffectiveStats(unit.profile, tempStim);
+            const synergy = getLaneDuoSynergy(unit);
+            const hpRatio = unit.maxHp > 0 ? unit.hp / unit.maxHp : 1;
+            unit.maxHp = st.maxHp;
+            if (unit.hp > 0) unit.hp = Math.min(unit.maxHp, Math.max(1, Math.round(unit.maxHp * hpRatio)));
+            unit.moveSpeed = st.moveSpeed * (1 + synergy.speedBonus);
+            unit.fireCd = st.fireCd;
+            unit.dmg = st.dmg;
+            unit.critChance = st.critChance;
+            unit.range = st.range * (1 + synergy.rangeBonus);
+            unit.synergyLabel = synergy.label;
+        }
+
+        // --- FLOATING COMBAT TEXT HELPER ---
+        function spawnFloatingText(x, y, text, color = '#ffffff') {
+            state.floatingTexts.push({
+                x: x + (Math.random() - 0.5) * 0.02,
+                y,
+                text,
+                color,
+                life: 0.95,
+                maxLife: 0.95
+            });
+            if (state.floatingTexts.length > 35) state.floatingTexts.shift();
+        }
+
+        // --- START MATCH ROUND ---
+        function startMatchRound() {
+            const preset = DIFFICULTIES[state.difficulty] || DIFFICULTIES.pro;
+            document.getElementById('hq-view').classList.add('hidden');
+            document.getElementById('hq-view').classList.remove('flex');
+            document.getElementById('battle-view').classList.remove('hidden');
+
+            state.inBattle = true;
+            state.paused = false;
+            state.timeoutActive = false;
+            state.counterAuditActive = false;
+            state.counterAuditUsedThisMatch = false;
+            state.timeoutCharges = 2;
+            state.matchTime = 90.0;
+            state.scoreAlly = 0;
+            state.scoreEnemy = 0;
+            state.selectedAllyIdx = -1;
+            state.inspectedEnemyIdx = 0;
+            state.moveOrderCd = 0;
+            state.targetOrderCd = 0;
+            state.stanceOrderCd = 0;
+            state.directives = { coreRush: 0, splitPush: 0, baitKite: 0, daemonContest: 0 };
+            state.suspicion = 0;
+            state.heartbeatTimer = 0;
+            state.laserSoundTimer = 0;
+            state.illegalUsedThisMatch = 0;
+            state.projectiles = [];
+            state.particles = [];
+            state.floatingTexts = [];
+            state.railgunBeams = [];
+            state.logs = [];
+            state.buffs = { overclock: 0, killbox: 0, smoke: 0, illAim: 0, illGhost: 0, illStim: 0, daemonOverdrive: 0 };
+            state.daemonBoss = null;
+            state.daemonSpawned = false;
+
+            document.getElementById('pause-overlay').classList.add('hidden');
+            document.getElementById('counter-audit-overlay').classList.add('hidden');
+
+            // Assign Rival Coach AI Persona
+            const persona = RIVAL_PERSONAS[(state.round - 1) % RIVAL_PERSONAS.length];
+            state.currentPersona = persona;
+            document.getElementById('rival-persona-title').textContent = persona.title;
+            document.getElementById('rival-persona-desc').textContent = persona.desc;
+
+            // Select rotating 2-Lane MOBA Map
+            const mapTpl = MOBA_MAPS[(state.round - 1) % MOBA_MAPS.length];
+            state.currentMap = mapTpl;
+            state.jungleBlocks = mapTpl.jungleBlocks.map(b => ({ ...b }));
+            state.bridges = [...mapTpl.bridges];
+            state.covers = mapTpl.covers.map(c => ({ ...c, hp: 360, maxHp: 360 }));
+            const towerMult = persona.towerHpMult || 1.0;
+            state.towers = mapTpl.towers.map(t => ({
+                ...t,
+                hp: t.team === -1 ? Math.round(t.hp * towerMult) : t.hp,
+                maxHp: t.team === -1 ? Math.round(t.maxHp * towerMult) : t.maxHp,
+                turretCd: 1.4
+            }));
+            state.cores = [
+                { id: 'CORE_ALLY', code: 'ALLY CORE', team: 1, x: 0.07, y: 0.50, hp: 1600, maxHp: 1600, turretCd: 1.3 },
+                { id: 'CORE_RIVAL', code: 'RIVAL CORE', team: -1, x: 0.93, y: 0.50, hp: 1600, maxHp: 1600, turretCd: 1.3 }
+            ];
+            state.minions = [];
+            state.minionWaveTimer = 2.0;
+            state.speedPads = mapTpl.speedPads.map(p => ({ ...p }));
+            state.medStations = mapTpl.medStations.map(m => ({ ...m, active: true, respawnTimer: 0 }));
+
+            // Deploy exact contracted roster count (1 to 4) split across Top & Bottom Lanes
+            state.allies = state.roster.map((player, idx) => {
+                const isTop = idx % 2 === 0;
+                const laneY = isTop ? (idx === 0 ? 0.19 : 0.28) : (idx === 1 ? 0.72 : 0.81);
+                const st = getEffectiveStats(player, false);
+                return {
+                    idx,
+                    isAlly: true,
+                    profile: player,
+                    name: player.name,
+                    cls: player.cls,
+                    assignedLane: isTop ? 'TOP' : 'BOT',
+                    x: 0.11,
+                    y: laneY,
+                    targetX: null,
+                    targetY: null,
+                    focusEnemyIdx: null,
+                    focusTowerId: null,
+                    stance: 'ATTACK',
+                    hp: st.maxHp,
+                    maxHp: st.maxHp,
+                    moveSpeed: st.moveSpeed,
+                    fireCd: st.fireCd,
+                    dmg: st.dmg,
+                    critChance: st.critChance,
+                    range: st.range,
+                    attackTimer: 0.5 + idx * 0.25,
+                    healPulseTimer: 4.5,
+                    ultCharge: 35,
+                    aegisTimer: 0,
+                    synergyLabel: '',
+                    deaths: 0,
+                    respawnTimer: 0,
+                    respawnMax: 12.0,
+                    speedBoostTimer: 0,
+                    stunTimer: 0,
+                    slowTimer: 0
+                };
+            });
+            state.allies.forEach(a => recalcAllyStats(a));
+
+            // Generate 4 Rival Units split across Top & Bottom Lanes
+            const rivalName = RIVAL_TEAMS[(state.round - 1) % RIVAL_TEAMS.length];
+            document.getElementById('match-opponent-name').textContent = `VS. ${rivalName} (R${state.round})`;
+            document.getElementById('arena-map-name').textContent = `MAP: ${mapTpl.name}`;
+
+            const enemyClasses = ['Vanguard', 'Striker', 'Sniper', 'Tactician'];
+            const cheaterSlot1 = Math.floor(Math.random() * 4);
+            const cheaterSlot2 = (state.round >= 4 || persona.extraCheater) && Math.random() < 0.65 ? (cheaterSlot1 + 2) % 4 : -1;
+
+            state.enemies = enemyClasses.map((cls, idx) => {
+                const isTop = idx % 2 === 0;
+                const laneY = isTop ? (idx === 0 ? 0.19 : 0.28) : (idx === 1 ? 0.72 : 0.81);
+                const scale = 1 + (state.round - 1) * preset.enemyScaleStep + state.nextMatchEnemyBoost;
+                const clsData = CLASSES[cls];
+                let cheat = null;
+                if (idx === cheaterSlot1 || idx === cheaterSlot2) {
+                    cheat = CHEAT_TYPES[Math.floor(Math.random() * CHEAT_TYPES.length)].id;
+                }
+                return {
+                    idx,
+                    isAlly: false,
+                    code: `E${idx + 1}`,
+                    name: `${rivalName.split(' ')[0]}_0${idx + 1}`,
+                    cls,
+                    cheat,
+                    assignedLane: isTop ? 'TOP' : 'BOT',
+                    x: 0.89,
+                    y: laneY,
+                    hp: Math.round(clsData.baseHp * scale),
+                    maxHp: Math.round(clsData.baseHp * scale),
+                    moveSpeed: (0.048 + Math.random() * 0.022) * (1 + (state.round - 1) * 0.02) * (persona.speedMult || 1.0),
+                    fireCd: Math.max(1.0, (1.85 - state.round * 0.05) / (persona.fireMult || 1.0)),
+                    dmg: Math.round(clsData.baseDmg * scale),
+                    range: clsData.range,
+                    attackTimer: 0.6 + idx * 0.25,
+                    healPulseTimer: 5.0,
+                    regenParticleTimer: 0,
+                    deaths: 0,
+                    respawnTimer: 0,
+                    respawnMax: 12.0,
+                    speedBoostTimer: 0,
+                    stunTimer: 0,
+                    slowTimer: 0
+                };
+            });
+
+            state.nextMatchEnemyBoost = 0;
+            state.nextMatchAllyDmgBonus = 0;
+
+            if (!Array.isArray(state.deck) || state.deck.length === 0) {
+                state.deck = ['core_rush', 'focus_carry', 'med_run', 'bridge_rotate'];
+            }
+            state.drawPile = [...state.deck];
+            shuffleArray(state.drawPile);
+            state.discardPile = [];
+            state.hand = [];
+            state.handRegenTimer = 0;
+
+            for (let i = 0; i < 3; i++) {
+                drawCardIntoHand();
+            }
+
+            spawnMinionWave();
+            addBattleLog('SYSTEM', `Round ${state.round} live on ${mapTpl.name}. Overlord Daemon spawns at center at 60.0s!`, 'text-cyan-400');
+            if (state.difficulty === 'underground') {
+                addBattleLog('MODIFIER', 'Fog of War active: Opposite lane rivals masked without ally vision.', 'text-amber-300');
+            }
+            renderStrategyHand();
+            updateAllHUD();
+        }
+
+        function spawnMinionWave() {
+            AudioEngine.minionWave();
+            const waveScale = 1 + (state.round - 1) * 0.08;
+            const allyDaemonBonus = state.buffs.daemonOverdrive > 0 ? 1.35 : 1.0;
+            ['TOP', 'BOT'].forEach(lane => {
+                const baseY = lane === 'TOP' ? 0.23 : 0.77;
+                for (let i = 0; i < 2; i++) {
+                    const offsetY = (i === 0 ? -0.025 : 0.025);
+                    state.minions.push({
+                        team: 1,
+                        lane,
+                        x: 0.12 - i * 0.02,
+                        y: baseY + offsetY,
+                        hp: Math.round(130 * waveScale * allyDaemonBonus),
+                        maxHp: Math.round(130 * waveScale * allyDaemonBonus),
+                        dmg: Math.round(11 * waveScale * allyDaemonBonus),
+                        range: 0.12,
+                        moveSpeed: 0.052,
+                        attackTimer: 0.4 + i * 0.2
+                    });
+                    state.minions.push({
+                        team: -1,
+                        lane,
+                        x: 0.88 + i * 0.02,
+                        y: baseY + offsetY,
+                        hp: Math.round(130 * waveScale),
+                        maxHp: Math.round(130 * waveScale),
+                        dmg: Math.round(11 * waveScale),
+                        range: 0.12,
+                        moveSpeed: 0.052,
+                        attackTimer: 0.4 + i * 0.2
+                    });
+                }
+            });
+        }
+
+        function isCoreExposed(team) {
+            return state.towers.some(t => t.team === team && t.hp <= 0);
+        }
+
+        function shuffleArray(arr) {
+            for (let i = arr.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [arr[i], arr[j]] = [arr[j], arr[i]];
+            }
+            return arr;
+        }
+
+        function drawCardIntoHand() {
+            if (state.hand.length >= 3) return false;
+            if (!Array.isArray(state.deck) || state.deck.length === 0) {
+                state.deck = ['core_rush', 'focus_carry', 'med_run', 'bridge_rotate'];
+            }
+            if (!Array.isArray(state.drawPile) || state.drawPile.length === 0) {
+                if (Array.isArray(state.discardPile) && state.discardPile.length > 0) {
+                    state.drawPile = [...state.discardPile];
+                    state.discardPile = [];
                 } else {
-                    u.medRunActive = false;
-                    destX = u.spawnX;
-                    destY = u.spawnY;
+                    state.drawPile = [...state.deck];
+                }
+                shuffleArray(state.drawPile);
+            }
+            const nextCardId = state.drawPile.pop();
+            if (nextCardId && ALL_CARD_MAP[nextCardId]) {
+                state.hand.push(nextCardId);
+                return true;
+            }
+            return false;
+        }
+
+        function getCardRegenDuration() {
+            return Math.max(4.5, 10.0 - state.passives.regen_clk * 1.5);
+        }
+
+        // --- CLASS ULTIMATE ABILITIES ([F] HOTKEY OR ROSTER BUTTON) ---
+        function triggerUnitUltimate(idx) {
+            if (!state.inBattle || state.paused || state.timeoutActive || state.counterAuditActive) return;
+            const u = state.allies[idx];
+            if (!u || u.hp <= 0 || u.ultCharge < 100) return;
+
+            u.ultCharge = 0;
+            AudioEngine.ultimate();
+
+            if (u.cls === 'Vanguard') {
+                u.aegisTimer = 3.5;
+                spawnParticles(u.x, u.y, '#38bdf8', 18);
+                spawnFloatingText(u.x, u.y - 0.04, 'AEGIS FIREWALL!', '#38bdf8');
+                addBattleLog('ULTIMATE', `${u.name} deployed Aegis Firewall (blocks projectiles for 3.5s)!`, 'text-sky-300');
+            } else if (u.cls === 'Striker') {
+                let dashTarget = null;
+                if (u.focusEnemyIdx !== null && state.enemies[u.focusEnemyIdx] && state.enemies[u.focusEnemyIdx].hp > 0) {
+                    dashTarget = state.enemies[u.focusEnemyIdx];
+                } else {
+                    dashTarget = findNearestTarget(u, state.enemies);
+                }
+                const dirX = dashTarget ? (dashTarget.x - u.x) : 1;
+                const dirY = dashTarget ? (dashTarget.y - u.y) : 0;
+                const dist = Math.max(0.001, Math.hypot(dirX, dirY));
+                const step = Math.min(0.14, dist * 0.75);
+                spawnParticles(u.x, u.y, '#34d399', 14);
+                moveUnitWithObstacles(u, u.x + (dirX / dist) * step, u.y + (dirY / dist) * step, step);
+                u.attackTimer = 0;
+                spawnParticles(u.x, u.y, '#34d399', 14);
+                spawnFloatingText(u.x, u.y - 0.04, 'PHASE DASH!', '#34d399');
+                addBattleLog('ULTIMATE', `${u.name} executed Phase Dash & reset attack cooldown!`, 'text-emerald-300');
+            } else if (u.cls === 'Sniper') {
+                let target = null;
+                if (u.focusEnemyIdx !== null && state.enemies[u.focusEnemyIdx] && state.enemies[u.focusEnemyIdx].hp > 0) {
+                    target = state.enemies[u.focusEnemyIdx];
+                } else {
+                    target = findNearestTarget(u, state.enemies) || (state.daemonBoss && state.daemonBoss.hp > 0 ? state.daemonBoss : null);
+                }
+                const ang = target ? Math.atan2(target.y - u.y, target.x - u.x) : 0;
+                const endX = Math.max(0.02, Math.min(0.98, u.x + Math.cos(ang) * 0.75));
+                const endY = Math.max(0.04, Math.min(0.96, u.y + Math.sin(ang) * 0.75));
+                state.railgunBeams.push({ x1: u.x, y1: u.y, x2: endX, y2: endY, life: 0.45 });
+
+                const pierceDmg = Math.round(u.dmg * 2.2);
+                const hitPool = [...state.enemies, ...(state.daemonBoss && state.daemonBoss.hp > 0 ? [state.daemonBoss] : [])];
+                hitPool.forEach(en => {
+                    if (en.hp <= 0) return;
+                    const d = pointToSegmentDist(en.x, en.y, u.x, u.y, endX, endY);
+                    if (d < 0.045) {
+                        en.hp = Math.max(0, en.hp - pierceDmg);
+                        spawnParticles(en.x, en.y, '#f472b6', 14);
+                        spawnFloatingText(en.x, en.y - 0.04, `PIERCE -${pierceDmg}!`, '#f472b6');
+                        if (en === state.daemonBoss && en.hp <= 0) handleDaemonDefeated(true);
+                        else if (en !== state.daemonBoss && en.hp <= 0) handleUnitDowned(en, false);
+                    }
+                });
+                addBattleLog('ULTIMATE', `${u.name} fired Railgun Piercer through cover barriers!`, 'text-pink-300');
+            } else if (u.cls === 'Tactician') {
+                const burstHeal = 140 + Math.round(u.profile.gameSense * 0.5);
+                state.allies.forEach(a => {
+                    if (a.hp > 0) {
+                        a.hp = Math.min(a.maxHp, a.hp + burstHeal);
+                        a.slowTimer = 0;
+                        a.stunTimer = 0;
+                        spawnParticles(a.x, a.y, '#fbbf24', 12);
+                        spawnFloatingText(a.x, a.y - 0.04, `+${burstHeal} CLEANSE`, '#fbbf24');
+                    }
+                });
+                addBattleLog('ULTIMATE', `${u.name} triggered Nano-Overdrive (+${burstHeal} AoE Heal & Cleanse)!`, 'text-amber-300');
+            }
+
+            updateAllHUD();
+        }
+
+        function pointToSegmentDist(px, py, x1, y1, x2, y2) {
+            const l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
+            if (l2 === 0) return Math.hypot(px - x1, py - y1);
+            let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
+            t = Math.max(0, Math.min(1, t));
+            return Math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)));
+        }
+
+        // --- SCROLLABLE FIXED-HEIGHT COMMS FEED ---
+        function addBattleLog(tag, msg, colorClass = 'text-slate-300') {
+            state.logs.push({ tag, msg, colorClass, time: state.matchTime.toFixed(1) });
+            if (state.logs.length > 60) state.logs.shift();
+            const feed = document.getElementById('battle-log-feed');
+            if (!feed) return;
+
+            const wasAtBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 28;
+            feed.innerHTML = state.logs.map(l => `
+                <div class="leading-snug border-b border-slate-900/90 pb-0.5">
+                    <span class="text-slate-500">[${l.time}s]</span>
+                    <span class="font-bold ${l.colorClass}">[${l.tag}]</span>
+                    <span class="text-slate-300">${l.msg}</span>
+                </div>
+            `).join('');
+
+            if (wasAtBottom) {
+                feed.scrollTop = feed.scrollHeight;
+            }
+        }
+
+        function showToast(title, body, borderCol = 'border-cyan-500') {
+            const box = document.getElementById('toast-box');
+            const el = document.createElement('div');
+            el.className = `bg-slate-900/95 border-l-4 ${borderCol} border border-slate-700 rounded-lg p-3 shadow-xl text-xs transition-all duration-300`;
+            el.innerHTML = `<div class="font-bold text-white">${title}</div><div class="text-slate-300 mt-0.5">${body}</div>`;
+            box.appendChild(el);
+            setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, 3400);
+        }
+
+        // --- 2-LANE BRIDGE NAVIGATION HELPER ---
+        function getLaneRoutedWaypoint(unit, goalX, goalY) {
+            const unitInTop = unit.y < 0.40;
+            const unitInBot = unit.y > 0.60;
+            const goalInTop = goalY < 0.40;
+            const goalInBot = goalY > 0.60;
+
+            if ((unitInTop && goalInBot) || (unitInBot && goalInTop)) {
+                let bestBridge = state.bridges[0] || 0.50;
+                let bestDist = 999;
+                for (const bx of state.bridges) {
+                    const d = Math.abs(unit.x - bx) + Math.abs(goalX - bx);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        bestBridge = bx;
+                    }
+                }
+                if (Math.abs(unit.x - bestBridge) > 0.03) {
+                    return { x: bestBridge, y: unitInTop ? 0.36 : 0.64 };
+                }
+                return { x: bestBridge, y: goalInBot ? 0.64 : 0.36 };
+            }
+            return { x: goalX, y: goalY };
+        }
+
+        // --- FOG OF WAR VISIBILITY CHECK (HIGH-STAKES UNDERGROUND) ---
+        function isEnemyVisibleInFog(enemy) {
+            if (state.difficulty !== 'underground') return true;
+            const eInTop = enemy.y < 0.50;
+            // Check ally units, standing ally towers, or ally minions in same lane or within vision radius
+            for (const a of state.allies) {
+                if (a.hp > 0) {
+                    if ((a.y < 0.50) === eInTop) return true;
+                    if (Math.hypot(a.x - enemy.x, a.y - enemy.y) < 0.24) return true;
+                }
+            }
+            for (const t of state.towers) {
+                if (t.team === 1 && t.hp > 0 && (t.y < 0.50) === eInTop) return true;
+            }
+            for (const m of state.minions) {
+                if (m.team === 1 && m.hp > 0 && (m.y < 0.50) === eInTop) return true;
+            }
+            return false;
+        }
+
+        // --- NEUTRAL BOSS (OVERLORD DAEMON) HANDLER ---
+        function handleDaemonDefeated(byAlly) {
+            if (!state.daemonBoss) return;
+            AudioEngine.towerDestroy();
+            spawnParticles(0.50, 0.50, '#a855f7', 30);
+            if (byAlly) {
+                state.scoreAlly += 250;
+                state.buffs.daemonOverdrive = 12.0;
+                spawnFloatingText(0.50, 0.46, 'DAEMON SLAIN! +250 PTS', '#c084fc');
+                addBattleLog('BOSS SLAIN', 'OVERLORD DAEMON DEFEATED! +250 PTS & 12s Daemon Overdrive (+25% DMG)!', 'text-purple-300');
+            } else {
+                state.scoreEnemy += 250;
+                spawnFloatingText(0.50, 0.46, 'RIVALS CLAIMED DAEMON!', '#fb7185');
+                addBattleLog('WARNING', 'Rivals landed the killing blow on Overlord Daemon (+250 PTS)!', 'text-rose-400');
+            }
+            state.daemonBoss = null;
+        }
+
+        // --- SIMULATION UPDATE STEP ---
+        function updateBattleSimulation(dt) {
+            if (!state.inBattle || state.paused || state.timeoutActive) return;
+
+            // Counter-Audit Defense QTE Countdown
+            if (state.counterAuditActive) {
+                state.counterAuditTimer -= dt;
+                const pct = Math.max(0, (state.counterAuditTimer / 3.0) * 100);
+                document.getElementById('counter-audit-timer-bar').style.width = `${pct}%`;
+                document.getElementById('counter-audit-progress').textContent = `LOGS WIPED: ${state.counterAuditClicks} / 6 (${Math.max(0, state.counterAuditTimer).toFixed(1)}s)`;
+                if (state.counterAuditTimer <= 0) {
+                    state.counterAuditActive = false;
+                    document.getElementById('counter-audit-overlay').classList.add('hidden');
+                    triggerRivalCounterBS();
+                }
+                return;
+            }
+
+            state.matchTime = Math.max(0, state.matchTime - dt);
+            if (state.matchTime <= 0) {
+                concludeMatch(state.scoreAlly >= state.scoreEnemy, false);
+                return;
+            }
+
+            // Spawn Neutral Jungle Boss (Overlord Daemon) at 60.0s mark
+            if (!state.daemonSpawned && state.matchTime <= 60.0) {
+                state.daemonSpawned = true;
+                const bossHp = Math.round(1400 * (1 + (state.round - 1) * 0.1));
+                state.daemonBoss = {
+                    id: 'OVERLORD_DAEMON',
+                    code: 'OVERLORD DAEMON',
+                    x: 0.50,
+                    y: 0.50,
+                    hp: bossHp,
+                    maxHp: bossHp,
+                    attackTimer: 1.5
+                };
+                AudioEngine.ultimate();
+                spawnParticles(0.50, 0.50, '#a855f7', 24);
+                addBattleLog('JUNGLE BOSS', 'OVERLORD DAEMON spawned at center intersection! Slay for +250 PTS & Overdrive!', 'text-purple-400');
+            }
+
+            // Heartbeat pulse when Rival Suspicion > 75%
+            if (state.suspicion > 75) {
+                state.heartbeatTimer -= dt;
+                if (state.heartbeatTimer <= 0) {
+                    state.heartbeatTimer = 1.1;
+                    AudioEngine.heartbeat();
+                }
+            }
+
+            if (state.laserSoundTimer > 0) state.laserSoundTimer -= dt;
+
+            // Decay active card buffs, command directives & manual cooldowns
+            Object.keys(state.buffs).forEach(k => {
+                if (state.buffs[k] > 0) state.buffs[k] = Math.max(0, state.buffs[k] - dt);
+            });
+            Object.keys(state.directives).forEach(k => {
+                if (state.directives[k] > 0) state.directives[k] = Math.max(0, state.directives[k] - dt);
+            });
+            if (state.moveOrderCd > 0) state.moveOrderCd = Math.max(0, state.moveOrderCd - dt);
+            if (state.targetOrderCd > 0) state.targetOrderCd = Math.max(0, state.targetOrderCd - dt);
+            if (state.stanceOrderCd > 0) state.stanceOrderCd = Math.max(0, state.stanceOrderCd - dt);
+
+            // Decay Railgun beams & Floating Combat Texts
+            for (let i = state.railgunBeams.length - 1; i >= 0; i--) {
+                state.railgunBeams[i].life -= dt;
+                if (state.railgunBeams[i].life <= 0) state.railgunBeams.splice(i, 1);
+            }
+            for (let i = state.floatingTexts.length - 1; i >= 0; i--) {
+                const ft = state.floatingTexts[i];
+                ft.y -= dt * 0.035;
+                ft.life -= dt;
+                if (ft.life <= 0) state.floatingTexts.splice(i, 1);
+            }
+
+            // Regenerate Strategy Hand up to 3 cards
+            if (state.hand.length < 3) {
+                const regenDur = getCardRegenDuration();
+                state.handRegenTimer += dt;
+                if (state.handRegenTimer >= regenDur) {
+                    state.handRegenTimer = 0;
+                    if (drawCardIntoHand()) {
+                        renderStrategyHand();
+                        updateAllHUD();
+                    }
                 }
             } else {
-                u.medRunActive = false;
-                const laneY = u.assignedLane === 'TOP' ? 0.23 : 0.77;
+                state.handRegenTimer = 0;
+            }
 
-                // 2. AI Bush Ambushes: Rival skirmishers (Striker) duck into lane bushes to drop off radar
-                const laneBush = battle.bushes.find(b => b.lane === u.assignedLane && b.x > 0.50);
-                if (u.cls === 'Striker' && laneBush && hpRatio > 0.65) {
-                    const bushCx = laneBush.x + laneBush.w / 2;
-                    const bushCy = laneBush.y + laneBush.h / 2;
-                    const visibleAlliesNear = opponents.filter(o => o.hp > 0 && isUnitVisibleToTeam(o, -1, battle) && Math.hypot(o.x - bushCx, o.y - bushCy) <= 0.16);
-                    const minionsNear = battle.minions.filter(m => m.team === 1 && m.hp > 0 && Math.hypot(m.x - bushCx, m.y - bushCy) <= 0.14);
+            // Cool down rival suspicion slowly (modified by Rival Coach AI Persona)
+            if (state.suspicion > 0) {
+                const decayMult = state.currentPersona.heatDecayMult || 1.0;
+                state.suspicion = Math.max(0, state.suspicion - dt * 1.4 * decayMult);
+            }
 
-                    if (visibleAlliesNear.length === 0 && minionsNear.length === 0) {
-                        destX = bushCx;
-                        destY = bushCy;
-                        u.ambushMode = true;
-                        u.holdFire = true;
-                    } else {
-                        // Spring ambush when allies or Cyber-Minions approach!
-                        u.ambushMode = false;
-                        u.holdFire = false;
-                        const target = visibleAlliesNear[0] || minionsNear[0];
-                        destX = target.x;
-                        destY = target.y;
+            // Update Overlord Daemon Boss attacks
+            if (state.daemonBoss && state.daemonBoss.hp > 0) {
+                const boss = state.daemonBoss;
+                boss.attackTimer -= dt;
+                if (boss.attackTimer <= 0) {
+                    const nearbyUnits = [...state.allies, ...state.enemies].filter(u => u.hp > 0 && Math.hypot(u.x - boss.x, u.y - boss.y) <= 0.16);
+                    if (nearbyUnits.length > 0) {
+                        boss.attackTimer = 1.6;
+                        const target = nearbyUnits[0];
+                        const dist = Math.max(0.001, Math.hypot(target.x - boss.x, target.y - boss.y));
+                        state.projectiles.push({
+                            x: boss.x, y: boss.y,
+                            vx: ((target.x - boss.x) / dist) * 0.42,
+                            vy: ((target.y - boss.y) / dist) * 0.42,
+                            dmg: 34, isCrit: false, fromAlly: false, fromBoss: true, ignoresCover: false,
+                            color: '#c084fc', life: 0.85
+                        });
                     }
-                } else if (battle.boss.active && battle.boss.hp > 0 && u.idx === 1) {
-                    destX = 0.56;
-                    destY = 0.50;
+                }
+            }
+
+            // Periodic Cyber-Minion Wave Spawner
+            state.minionWaveTimer -= dt;
+            if (state.minionWaveTimer <= 0) {
+                state.minionWaveTimer = 18.0;
+                spawnMinionWave();
+                addBattleLog('WAVES', 'Cyber-Minion reinforcements deployed in Top & Bot lanes.', 'text-slate-400');
+            }
+
+            // Update Cyber-Minions
+            for (let i = state.minions.length - 1; i >= 0; i--) {
+                const m = state.minions[i];
+                if (m.hp <= 0) {
+                    state.minions.splice(i, 1);
+                    continue;
+                }
+                const isAllyM = m.team === 1;
+                const oppMinions = state.minions.filter(o => o.team !== m.team && o.hp > 0);
+                const oppUnits = isAllyM ? state.enemies : state.allies;
+                const oppTowers = state.towers.filter(t => t.team !== m.team && t.hp > 0 && t.lane === m.lane);
+                const oppCore = state.cores.find(c => c.team !== m.team && c.hp > 0 && isCoreExposed(c.team));
+
+                let target = findNearestTarget(m, oppMinions);
+                if (!target || Math.hypot(target.x - m.x, target.y - m.y) > 0.16) {
+                    const unitCand = findNearestTarget(m, oppUnits);
+                    if (unitCand && Math.hypot(unitCand.x - m.x, unitCand.y - m.y) <= 0.16) {
+                        target = unitCand;
+                    } else if (oppTowers.length > 0) {
+                        target = oppTowers[0];
+                    } else if (oppCore) {
+                        target = oppCore;
+                    }
+                }
+
+                const goalX = target ? target.x : (isAllyM ? 0.90 : 0.10);
+                const goalY = target ? target.y : (m.lane === 'TOP' ? 0.23 : 0.77);
+
+                if (!target || Math.hypot(goalX - m.x, goalY - m.y) > m.range * 0.85) {
+                    const routed = getLaneRoutedWaypoint(m, goalX, goalY);
+                    moveUnitWithObstacles(m, routed.x, routed.y, m.moveSpeed * dt);
+                }
+
+                m.attackTimer -= dt;
+                if (target && m.attackTimer <= 0 && Math.hypot(target.x - m.x, target.y - m.y) <= m.range) {
+                    m.attackTimer = 1.25;
+                    const dist = Math.max(0.001, Math.hypot(target.x - m.x, target.y - m.y));
+                    state.projectiles.push({
+                        x: m.x, y: m.y,
+                        vx: ((target.x - m.x) / dist) * 0.42,
+                        vy: ((target.y - m.y) / dist) * 0.42,
+                        dmg: m.dmg, isCrit: false, fromAlly: isAllyM, ignoresCover: false,
+                        color: isAllyM ? '#7dd3fc' : '#fda4af', life: 0.75
+                    });
+                }
+            }
+
+            // Update 2-Lane MOBA Destructible Siege Towers
+            state.towers.forEach(tower => {
+                if (tower.hp <= 0) return;
+
+                if (tower.team === 1) {
+                    state.scoreAlly += dt * 4.5;
+                    tower.turretCd -= dt;
+                    if (tower.turretCd <= 0) {
+                        const enemyMinions = state.minions.filter(m => m.team === -1 && m.hp > 0);
+                        const mTarget = findNearestTarget(tower, enemyMinions);
+                        const target = (mTarget && Math.hypot(mTarget.x - tower.x, mTarget.y - tower.y) <= 0.17)
+                            ? mTarget
+                            : findNearestTarget(tower, state.enemies);
+                        if (target && Math.hypot(target.x - tower.x, target.y - tower.y) <= 0.17) {
+                            tower.turretCd = 1.55;
+                            const dist = Math.max(0.001, Math.hypot(target.x - tower.x, target.y - tower.y));
+                            state.projectiles.push({
+                                x: tower.x, y: tower.y,
+                                vx: ((target.x - tower.x) / dist) * 0.44,
+                                vy: ((target.y - tower.y) / dist) * 0.44,
+                                dmg: 26, isCrit: false, fromAlly: true, ignoresCover: false, color: '#38bdf8', life: 0.9
+                            });
+                        }
+                    }
                 } else {
-                    const visibleAllies = opponents.filter(o => o.hp > 0 && isUnitVisibleToTeam(o, -1, battle));
-                    const nearAlly = visibleAllies.find(o => Math.hypot(o.x - u.x, o.y - u.y) < persona.aggroRange);
-                    if (nearAlly && Math.random() > persona.towerFocusBias * 0.4) {
-                        destX = nearAlly.x + 0.08;
-                        destY = nearAlly.y;
-                    } else {
-                        const allyLaneTower = battle.towers.find(t => t.team === 1 && t.lane === u.assignedLane && t.hp > 0);
-                        if (allyLaneTower) {
-                            destX = allyLaneTower.x + cInfo.range * 0.78;
-                            destY = laneY + (u.idx % 2 === 0 ? -0.04 : 0.04);
-                        } else {
-                            destX = 0.16;
-                            destY = 0.50 + (u.assignedLane === 'TOP' ? -0.07 : 0.07);
+                    state.scoreEnemy += dt * 4.5;
+                    tower.turretCd -= dt;
+                    if (tower.turretCd <= 0) {
+                        const allyMinions = state.minions.filter(m => m.team === 1 && m.hp > 0);
+                        const mTarget = findNearestTarget(tower, allyMinions);
+                        const target = (mTarget && Math.hypot(mTarget.x - tower.x, mTarget.y - tower.y) <= 0.17)
+                            ? mTarget
+                            : findNearestTarget(tower, state.allies);
+                        if (target && Math.hypot(target.x - tower.x, target.y - tower.y) <= 0.17) {
+                            tower.turretCd = 1.55;
+                            const dist = Math.max(0.001, Math.hypot(target.x - tower.x, target.y - tower.y));
+                            state.projectiles.push({
+                                x: tower.x, y: tower.y,
+                                vx: ((target.x - tower.x) / dist) * 0.44,
+                                vy: ((target.y - tower.y) / dist) * 0.44,
+                                dmg: 26, isCrit: false, fromAlly: false, ignoresCover: false, color: '#fb7185', life: 0.9
+                            });
                         }
                     }
                 }
-            }
-        }
-
-        // Steer around jungle walls & move
-        const steered = steerAroundJungle(u, destX, destY);
-        const dx = steered.tx - u.x;
-        const dy = steered.ty - u.y;
-        const dist = Math.hypot(dx, dy);
-
-        let moveSpeed = (u.cls === 'Striker' ? 0.118 : u.cls === 'Vanguard' ? 0.082 : 0.094);
-        if (u.speedBoostTimer > 0) moveSpeed *= 1.45;
-        if (u.medRunActive) moveSpeed *= 1.25;
-        if (isAlly && battle.buffs.overclock > 0) moveSpeed *= 1.30;
-        if (isAlly && battle.boss.buffAllyTimer > 0) moveSpeed *= 1.20;
-        if (!isAlly && battle.boss.buffEnemyTimer > 0) moveSpeed *= 1.20;
-
-        if (dist > 0.012) {
-            u.x += (dx / dist) * moveSpeed * dt;
-            u.y += (dy / dist) * moveSpeed * dt;
-        }
-        resolveObstacleCollisions(u);
-
-        // Combat Firing Logic (Skip if holding fire in a bush ambush or sprinting on AI Med-Run)
-        if (u.holdFire || u.medRunActive) return;
-
-        // HIVE_MIND_SYNC.BIN zeroes attack delay for allies
-        if (isAlly && battle.buffs.hiveMindSync > 0) {
-            u.cooldown = 0;
-        } else {
-            u.cooldown -= dt;
-        }
-
-        if (u.cooldown <= 0) {
-            const targetObj = findBestTargetForUnit(u, opponents, isAlly);
-            if (targetObj) {
-                fireAtTarget(u, targetObj, isAlly);
-                const fireRateBonus = (isAlly && battle.buffs.overclock > 0) ? 1.30 : 1.0;
-                const hiveCooldown = (isAlly && battle.buffs.hiveMindSync > 0) ? 0.22 : (1.12 / fireRateBonus);
-                u.cooldown = hiveCooldown;
-            }
-        }
-    });
-}
-
-function findBestTargetForUnit(u, opponents, isAlly) {
-    const range = CLASSES[u.cls].range;
-    const observerTeam = isAlly ? 1 : -1;
-
-    // 0. HIVE_MIND_SYNC.BIN: Force all 4 allies to synchronize fire on the exact same priority target
-    if (isAlly && battle.buffs.hiveMindSync > 0) {
-        let syncTarget = null;
-        if (battle.selectedAllyIdx !== -1 && battle.allies[battle.selectedAllyIdx]) {
-            const leader = battle.allies[battle.selectedAllyIdx];
-            if (leader.focusEnemyIdx !== null && opponents[leader.focusEnemyIdx] && opponents[leader.focusEnemyIdx].hp > 0) {
-                syncTarget = { type: 'unit', entity: opponents[leader.focusEnemyIdx] };
-            } else if (leader.focusTowerId !== null) {
-                const tw = battle.towers.find(t => t.id === leader.focusTowerId && t.hp > 0);
-                if (tw) syncTarget = { type: 'tower', entity: tw };
-            }
-        }
-        if (!syncTarget) {
-            const visibleOpps = opponents.filter(o => o.hp > 0 && isUnitVisibleToTeam(o, 1, battle));
-            if (visibleOpps.length > 0) {
-                visibleOpps.sort((a, b) => a.hp - b.hp);
-                syncTarget = { type: 'unit', entity: visibleOpps[0] };
-            } else {
-                const enemyTowers = battle.towers.filter(t => t.team === -1 && t.hp > 0);
-                if (enemyTowers.length > 0) syncTarget = { type: 'tower', entity: enemyTowers[0] };
-            }
-        }
-        if (syncTarget) return syncTarget;
-    }
-
-    // 1. Explicit Focus Enemy (if visible)
-    if (isAlly && u.focusEnemyIdx !== null && opponents[u.focusEnemyIdx] && opponents[u.focusEnemyIdx].hp > 0) {
-        const locked = opponents[u.focusEnemyIdx];
-        if (isUnitVisibleToTeam(locked, observerTeam, battle) && Math.hypot(locked.x - u.x, locked.y - u.y) <= range * 1.15) {
-            return { type: 'unit', entity: locked };
-        }
-    }
-
-    // 2. Explicit Focus Tower
-    if (isAlly && u.focusTowerId !== null) {
-        const tw = battle.towers.find(t => t.id === u.focusTowerId && t.hp > 0);
-        if (tw && Math.hypot(tw.x - u.x, tw.y - u.y) <= range * 1.15) {
-            return { type: 'tower', entity: tw };
-        }
-    }
-
-    // 3. Nearest VISIBLE Rival Player in Range (Stealthed units in bushes cannot be auto-targeted!)
-    let bestUnit = null;
-    let bestUnitDist = range;
-    opponents.forEach(opp => {
-        if (opp.hp > 0 && isUnitVisibleToTeam(opp, observerTeam, battle)) {
-            const d = Math.hypot(opp.x - u.x, opp.y - u.y);
-            if (d <= bestUnitDist) {
-                bestUnitDist = d;
-                bestUnit = opp;
-            }
-        }
-    });
-    if (bestUnit) return { type: 'unit', entity: bestUnit };
-
-    // 4. Nearest Enemy Cyber-Minion in Range
-    let bestMinion = null;
-    let bestMinionDist = range;
-    battle.minions.forEach(m => {
-        if (m.hp > 0 && m.team !== u.team) {
-            const d = Math.hypot(m.x - u.x, m.y - u.y);
-            if (d <= bestMinionDist) {
-                bestMinionDist = d;
-                bestMinion = m;
-            }
-        }
-    });
-    if (bestMinion) return { type: 'minion', entity: bestMinion };
-
-    // 5. Overlord Daemon Boss in Range
-    if (battle.boss.active && battle.boss.hp > 0) {
-        if (Math.hypot(battle.boss.x - u.x, battle.boss.y - u.y) <= range * 1.1) {
-            return { type: 'boss', entity: battle.boss };
-        }
-    }
-
-    // 6. Enemy Siege Tower in Range
-    let bestTower = null;
-    let bestTowerDist = range * 1.05;
-    battle.towers.forEach(tw => {
-        if (tw.hp > 0 && tw.team !== u.team) {
-            const d = Math.hypot(tw.x - u.x, tw.y - u.y);
-            if (d <= bestTowerDist) {
-                bestTowerDist = d;
-                bestTower = tw;
-            }
-        }
-    });
-    if (bestTower) return { type: 'tower', entity: bestTower };
-
-    // 7. Enemy Nexus Core in Range
-    const enemyCore = battle.cores.find(c => c.team !== u.team && c.hp > 0);
-    if (enemyCore && Math.hypot(enemyCore.x - u.x, enemyCore.y - u.y) <= range * 1.15) {
-        return { type: 'core', entity: enemyCore };
-    }
-
-    return null;
-}
-
-function fireAtTarget(attacker, targetObj, isAlly) {
-    const cInfo = CLASSES[attacker.cls];
-    const target = targetObj.entity;
-
-    // Opening fire breaks bush stealth and grants a guaranteed Ambush Strike (+35% Crit/Burst Damage)!
-    const wasStealthed = Boolean(attacker.stealthed);
-    if (attacker.inBush || attacker.stealthed) {
-        attacker.stealthed = false;
-        attacker.stealthBreakTimer = 2.5;
-        attacker.holdFire = false;
-        attacker.ambushMode = false;
-    }
-
-    let hitChance = (attacker.aim / 100) * 0.88;
-    if (!isAlly && battle.buffs.empSmoke > 0) hitChance *= 0.60;
-    if (!isAlly && attacker.isCheater && attacker.cheatType === 'aimbot') hitChance = 0.99;
-    if (targetObj.type !== 'unit') hitChance = Math.max(hitChance, 0.94);
-    if (wasStealthed) hitChance = 1.0;
-
-    const projColor = wasStealthed ? '#a855f7' : (isAlly ? '#38bdf8' : '#fb7185');
-    battle.projectiles.push({
-        x1: attacker.x,
-        y1: attacker.y,
-        x2: target.x + (Math.random() - 0.5) * 0.015,
-        y2: target.y + (Math.random() - 0.5) * 0.015,
-        color: projColor,
-        life: 0.14,
-        maxLife: 0.14,
-        width: wasStealthed ? 3.4 : 2.1
-    });
-
-    if (isAlly) AudioEngine.laser();
-
-    if (Math.random() <= hitChance) {
-        let dmg = cInfo.baseDmg * (0.9 + Math.random() * 0.25);
-        if (isAlly) {
-            const moraleMult = 0.85 + (gameState.morale / 100) * 0.3;
-            const fatigueMult = 1 - (attacker.tiredness / 260);
-            dmg *= moraleMult * fatigueMult;
-            if (battle.boss.buffAllyTimer > 0) dmg *= 1.25;
-            if (battle.buffs.critBoost > 0 && Math.random() < 0.25) dmg *= 1.5;
-            if ((targetObj.type === 'tower' || targetObj.type === 'core') && battle.buffs.siegeBreaker > 0) {
-                dmg *= 1.50;
-            }
-            attacker.ultCharge = Math.min(100, attacker.ultCharge + 7);
-        } else {
-            if (battle.boss.buffEnemyTimer > 0) dmg *= 1.25;
-            if (attacker.isCheater && attacker.cheatType === 'dmgmod') dmg *= 1.48;
-        }
-
-        // Guaranteed Ambush Strike (+35% Crit/Burst Damage) on first shot out of stealth
-        if (wasStealthed) {
-            dmg *= 1.35;
-            spawnParticleBurst(target.x, target.y, '#a855f7', 12);
-            spawnFloatingText(target.x, target.y - 0.04, `AMBUSH -${Math.round(dmg)}!`, '#c084fc');
-        }
-
-        dmg = Math.round(dmg);
-
-        if (targetObj.type === 'unit') {
-            if (target.team === 1 && target.aegisShieldTimer > 0) {
-                dmg = Math.max(4, Math.round(dmg * 0.25));
-            }
-            if (target.shield && target.shield > 0) {
-                const absorbed = Math.min(target.shield, dmg);
-                target.shield -= absorbed;
-                dmg -= absorbed;
-            }
-            target.hp = Math.max(0, target.hp - dmg);
-            if (!wasStealthed) {
-                spawnFloatingText(target.x, target.y - 0.025, `-${dmg}`, isAlly ? '#7dd3fc' : '#fda4af');
-            }
-            if (target.hp <= 0) handleUnitElimination(target, attacker);
-        } else if (targetObj.type === 'minion') {
-            target.hp = Math.max(0, target.hp - dmg);
-            if (target.hp <= 0) {
-                if (isAlly) battle.scoreAlly += 8;
-                else battle.scoreEnemy += 8;
-            }
-        } else if (targetObj.type === 'tower') {
-            target.hp = Math.max(0, target.hp - dmg);
-            if (!wasStealthed) {
-                spawnFloatingText(target.x, target.y - 0.03, `-${dmg}`, '#fbbf24');
-            }
-            if (target.hp <= 0) {
-                AudioEngine.towerDestroy();
-                spawnParticleBurst(target.x, target.y, '#f59e0b', 28);
-                if (isAlly) {
-                    battle.scoreAlly += 150;
-                    logBattle(`[TOWER DESTROYED] ${target.code} Siege Tower demolished (+150 Pts)!`, 'text-emerald-400');
-                } else {
-                    battle.scoreEnemy += 150;
-                    logBattle(`[ALERT] Rival squad destroyed ${target.code} Siege Tower!`, 'text-rose-400');
-                }
-            }
-        } else if (targetObj.type === 'core') {
-            target.hp = Math.max(0, target.hp - dmg);
-            if (!wasStealthed) {
-                spawnFloatingText(target.x, target.y - 0.03, `CORE -${dmg}`, '#f43f5e');
-            }
-        } else if (targetObj.type === 'boss') {
-            target.hp = Math.max(0, target.hp - dmg);
-            if (!wasStealthed) {
-                spawnFloatingText(target.x, target.y - 0.03, `-${dmg}`, '#c084fc');
-            }
-            if (target.hp <= 0) {
-                target.active = false;
-                AudioEngine.towerDestroy();
-                spawnParticleBurst(target.x, target.y, '#a855f7', 32);
-                if (isAlly) {
-                    battle.scoreAlly += 120;
-                    battle.boss.buffAllyTimer = 20.0;
-                    logBattle('[BOSS SLAIN] Overlord Daemon defeated! +120 Pts & Overlord Surge (+25% DMG/SPD for 20s)!', 'text-amber-300');
-                } else {
-                    battle.scoreEnemy += 120;
-                    battle.boss.buffEnemyTimer = 20.0;
-                    logBattle('[ALERT] Rival squad slayed the Overlord Daemon (+120 Pts)!', 'text-rose-400');
-                }
-            }
-        }
-    }
-}
-
-function handleUnitElimination(victim, killer) {
-    victim.respawnTimer = 8.0;
-    victim.stealthed = false;
-    victim.inBush = null;
-    victim.holdFire = false;
-    victim.ambushMode = false;
-    spawnParticleBurst(victim.x, victim.y, victim.team === 1 ? '#38bdf8' : '#f43f5e', 18);
-    if (victim.team === -1) {
-        battle.scoreAlly += 35;
-        if (killer && killer.team === 1) killer.ultCharge = Math.min(100, killer.ultCharge + 22);
-        logBattle(`[KO] ${killer ? killer.name : 'Ally'} eliminated ${victim.id} (+35 Pts, 8s respawn).`, 'text-emerald-400');
-    } else {
-        battle.scoreEnemy += 35;
-        logBattle(`[KO] ${victim.name} eliminated! Respawning in 8.0s.`, 'text-rose-400');
-    }
-}
-
-// --- CYBER-MINION MOVEMENT & COMBAT ---
-function updateMinions(dt) {
-    battle.minions.forEach(m => {
-        if (m.hp <= 0) return;
-        const dir = m.team === 1 ? 1 : -1;
-        const enemyTower = battle.towers.find(t => t.team !== m.team && t.lane === m.lane && t.hp > 0);
-        const enemyCore = battle.cores.find(c => c.team !== m.team && c.hp > 0);
-
-        let target = null;
-        let minDist = 0.13;
-
-        battle.minions.forEach(other => {
-            if (other.hp > 0 && other.team !== m.team) {
-                const d = Math.hypot(other.x - m.x, other.y - m.y);
-                if (d < minDist) { minDist = d; target = { type: 'minion', entity: other }; }
-            }
-        });
-
-        if (!target) {
-            const oppUnits = m.team === 1 ? battle.enemies : battle.allies;
-            oppUnits.forEach(u => {
-                if (u.hp > 0 && isUnitVisibleToTeam(u, m.team, battle)) {
-                    const d = Math.hypot(u.x - m.x, u.y - m.y);
-                    if (d < minDist) { minDist = d; target = { type: 'unit', entity: u }; }
-                }
             });
-        }
 
-        if (!target && enemyTower && Math.hypot(enemyTower.x - m.x, enemyTower.y - m.y) < 0.15) {
-            target = { type: 'tower', entity: enemyTower };
-        }
-        if (!target && enemyCore && Math.hypot(enemyCore.x - m.x, enemyCore.y - m.y) < 0.15) {
-            target = { type: 'core', entity: enemyCore };
-        }
-
-        if (target) {
-            m.cooldown -= dt;
-            if (m.cooldown <= 0) {
-                m.cooldown = 1.0;
-                target.entity.hp = Math.max(0, target.entity.hp - m.dmg);
-                battle.projectiles.push({
-                    x1: m.x, y1: m.y, x2: target.entity.x, y2: target.entity.y,
-                    color: m.hijacked ? '#22d3ee' : (m.team === 1 ? '#06b6d4' : '#fb7185'), life: 0.1, maxLife: 0.1, width: 1.4
-                });
-                if (target.type === 'tower' && target.entity.hp <= 0) {
-                    AudioEngine.towerDestroy();
-                    if (m.team === 1) battle.scoreAlly += 150;
-                    else battle.scoreEnemy += 150;
-                }
-                if (target.type === 'unit' && target.entity.hp <= 0) {
-                    handleUnitElimination(target.entity, null);
-                }
-            }
-        } else {
-            if (enemyTower) {
-                m.x += dir * 0.068 * dt;
-            } else if (enemyCore) {
-                const dx = enemyCore.x - m.x;
-                const dy = enemyCore.y - m.y;
-                const dist = Math.hypot(dx, dy) || 1;
-                m.x += (dx / dist) * 0.068 * dt;
-                m.y += (dy / dist) * 0.068 * dt;
-            }
-        }
-    });
-    battle.minions = battle.minions.filter(m => m.hp > 0);
-}
-
-// --- SIEGE TOWERS & CORES AUTO-DEFENSE ---
-function updateTowersAndCores(dt) {
-    const towerSpoofActive = battle.buffs.towerSpoof > 0;
-
-    battle.towers.forEach(tw => {
-        if (tw.hp <= 0) return;
-        tw.cd = (tw.cd || 0) - dt;
-        if (tw.cd <= 0) {
-            const range = 0.185;
-            let target = null;
-            let bestDist = range;
-
-            battle.minions.forEach(m => {
-                if (m.hp > 0 && m.team !== tw.team) {
-                    const d = Math.hypot(m.x - tw.x, m.y - tw.y);
-                    if (d < bestDist) { bestDist = d; target = m; }
+            // Update Main Core Nexuses
+            state.cores.forEach(core => {
+                if (core.hp <= 0 || !isCoreExposed(core.team)) return;
+                core.turretCd -= dt;
+                if (core.turretCd <= 0) {
+                    const foes = core.team === 1
+                        ? [...state.minions.filter(m => m.team === -1 && m.hp > 0), ...state.enemies]
+                        : [...state.minions.filter(m => m.team === 1 && m.hp > 0), ...state.allies];
+                    const target = findNearestTarget(core, foes);
+                    if (target && Math.hypot(target.x - core.x, target.y - core.y) <= 0.19) {
+                        core.turretCd = 1.25;
+                        const dist = Math.max(0.001, Math.hypot(target.x - core.x, target.y - core.y));
+                        state.projectiles.push({
+                            x: core.x, y: core.y,
+                            vx: ((target.x - core.x) / dist) * 0.46,
+                            vy: ((target.y - core.y) / dist) * 0.46,
+                            dmg: 32, isCrit: false, fromAlly: core.team === 1, ignoresCover: false,
+                            color: core.team === 1 ? '#22d3ee' : '#fb7185', life: 0.95
+                        });
+                    }
                 }
             });
 
-            // Rival Siege Towers cannot target allied players while TOWER_SPOOF.DLL is active
-            if (!target && !(tw.team === -1 && towerSpoofActive)) {
-                const oppUnits = tw.team === 1 ? battle.enemies : battle.allies;
-                oppUnits.forEach(u => {
-                    if (u.hp > 0 && isUnitVisibleToTeam(u, tw.team, battle)) {
-                        const d = Math.hypot(u.x - tw.x, u.y - tw.y);
-                        if (d < bestDist) { bestDist = d; target = u; }
+            // Update Med Stations
+            state.medStations.forEach(med => {
+                if (!med.active) {
+                    med.respawnTimer -= dt;
+                    if (med.respawnTimer <= 0) med.active = true;
+                } else {
+                    const allLiving = [...state.allies, ...state.enemies].filter(u => u.hp > 0 && u.hp < u.maxHp);
+                    for (const u of allLiving) {
+                        if (Math.hypot(u.x - med.x, u.y - med.y) < 0.042) {
+                            u.hp = Math.min(u.maxHp, u.hp + 175);
+                            med.active = false;
+                            med.respawnTimer = 12.0;
+                            spawnParticles(med.x, med.y, '#10b981', 12);
+                            spawnFloatingText(u.x, u.y - 0.03, '+175 MED', '#10b981');
+                            break;
+                        }
+                    }
+                }
+            });
+
+            // Update Allies
+            const fatigueScale = Math.max(0.4, 1 - state.passives.bio_gel * 0.15);
+            state.allies.forEach(ally => {
+                if (ally.hp <= 0) {
+                    ally.respawnTimer -= dt;
+                    if (ally.respawnTimer <= 0) {
+                        const isTop = ally.assignedLane === 'TOP';
+                        ally.hp = ally.maxHp;
+                        ally.x = 0.11;
+                        ally.y = isTop ? 0.22 : 0.78;
+                        ally.targetX = null;
+                        ally.targetY = null;
+                        addBattleLog('RESPAWN', `${ally.name} deployed back to ${ally.assignedLane} lane!`, 'text-cyan-300');
+                    }
+                    return;
+                }
+
+                ally.profile.tiredness = Math.min(100, ally.profile.tiredness + dt * 0.48 * fatigueScale);
+                ally.ultCharge = Math.min(100, (ally.ultCharge || 0) + dt * 3.8);
+                recalcAllyStats(ally);
+
+                if (ally.aegisTimer > 0) ally.aegisTimer -= dt;
+                if (ally.speedBoostTimer > 0) ally.speedBoostTimer -= dt;
+                if (ally.slowTimer > 0) ally.slowTimer -= dt;
+
+                state.speedPads.forEach(pad => {
+                    if (Math.hypot(ally.x - pad.x, ally.y - pad.y) <= pad.r) {
+                        ally.speedBoostTimer = 2.5;
                     }
                 });
+
+                if (state.buffs.illGhost > 0) {
+                    ally.hp = Math.min(ally.maxHp, ally.hp + 65 * dt);
+                }
+
+                if (ally.cls === 'Tactician') {
+                    ally.healPulseTimer -= dt;
+                    if (ally.healPulseTimer <= 0) {
+                        ally.healPulseTimer = 4.2;
+                        const healAmt = 55 + Math.round(ally.profile.gameSense * 0.35);
+                        state.allies.forEach(teammate => {
+                            if (teammate.hp > 0 && teammate.hp < teammate.maxHp && Math.hypot(teammate.x - ally.x, teammate.y - ally.y) < 0.24) {
+                                teammate.hp = Math.min(teammate.maxHp, teammate.hp + healAmt);
+                                spawnFloatingText(teammate.x, teammate.y - 0.03, `+${healAmt}`, '#34d399');
+                            }
+                        });
+                        spawnParticles(ally.x, ally.y, '#fbbf24', 10);
+                    }
+                }
+
+                let speedMult = 1.0;
+                if (state.buffs.overclock > 0) speedMult += 0.30;
+                if (state.buffs.illStim > 0) speedMult += 0.60;
+                if (ally.speedBoostTimer > 0) speedMult += 0.45;
+                if (ally.slowTimer > 0) speedMult *= 0.60;
+                const curSpeed = ally.moveSpeed * speedMult;
+
+                let goalX = ally.x;
+                let goalY = ally.y;
+
+                if (ally.focusEnemyIdx !== null) {
+                    const fEnemy = state.enemies[ally.focusEnemyIdx];
+                    if (!fEnemy || fEnemy.hp <= 0) ally.focusEnemyIdx = null;
+                }
+                if (ally.focusTowerId !== null) {
+                    const fStructure = [...state.towers, ...state.cores, ...(state.daemonBoss ? [state.daemonBoss] : [])].find(t => t.id === ally.focusTowerId);
+                    if (!fStructure || fStructure.hp <= 0) ally.focusTowerId = null;
+                }
+
+                if (ally.targetX !== null && ally.targetY !== null) {
+                    goalX = ally.targetX;
+                    goalY = ally.targetY;
+                    if (Math.hypot(goalX - ally.x, goalY - ally.y) < 0.015) {
+                        ally.targetX = null;
+                        ally.targetY = null;
+                    }
+                } else if (ally.focusEnemyIdx !== null && state.enemies[ally.focusEnemyIdx]) {
+                    const targetE = state.enemies[ally.focusEnemyIdx];
+                    const d = Math.hypot(targetE.x - ally.x, targetE.y - ally.y);
+                    if (d > ally.range * 0.85) {
+                        goalX = targetE.x;
+                        goalY = targetE.y;
+                    }
+                } else if (ally.focusTowerId !== null) {
+                    const targetT = [...state.towers, ...state.cores, ...(state.daemonBoss ? [state.daemonBoss] : [])].find(t => t.id === ally.focusTowerId);
+                    if (targetT && targetT.hp > 0) {
+                        const d = Math.hypot(targetT.x - ally.x, targetT.y - ally.y);
+                        if (d > ally.range * 0.85) {
+                            goalX = targetT.x;
+                            goalY = targetT.y;
+                        }
+                    }
+                } else if (state.directives.baitKite > 0) {
+                    const isTop = ally.assignedLane === 'TOP';
+                    const allyTower = state.towers.find(t => t.team === 1 && t.hp > 0 && t.lane === ally.assignedLane);
+                    goalX = allyTower ? Math.max(0.11, allyTower.x - 0.04) : 0.11;
+                    goalY = isTop ? 0.23 : 0.77;
+                } else {
+                    const isTop = ally.assignedLane === 'TOP';
+                    const laneY = isTop ? (ally.idx === 0 ? 0.19 : 0.28) : (ally.idx === 1 ? 0.72 : 0.81);
+                    if (ally.stance === 'RETREAT') {
+                        goalX = 0.11;
+                        goalY = laneY;
+                    } else if (ally.stance === 'PUSH') {
+                        const laneTowers = state.towers.filter(t => t.team === -1 && t.hp > 0 && t.lane === ally.assignedLane);
+                        const rivalCore = state.cores.find(c => c.team === -1 && c.hp > 0 && isCoreExposed(-1));
+                        const nextObj = laneTowers[0] || rivalCore || state.towers.find(t => t.team === -1 && t.hp > 0);
+                        if (nextObj) {
+                            if (Math.hypot(nextObj.x - ally.x, nextObj.y - ally.y) > ally.range * 0.85) {
+                                goalX = nextObj.x;
+                                goalY = nextObj.y;
+                            }
+                        } else {
+                            goalX = 0.80;
+                            goalY = laneY;
+                        }
+                    } else if (ally.stance === 'ATTACK') {
+                        const nearest = findNearestTarget(ally, state.enemies);
+                        if (nearest && Math.hypot(nearest.x - ally.x, nearest.y - ally.y) < 0.36) {
+                            if (Math.hypot(nearest.x - ally.x, nearest.y - ally.y) > ally.range * 0.85) {
+                                goalX = nearest.x;
+                                goalY = nearest.y;
+                            }
+                        } else {
+                            const laneTowers = state.towers.filter(t => t.team === -1 && t.hp > 0 && t.lane === ally.assignedLane);
+                            const rivalCore = state.cores.find(c => c.team === -1 && c.hp > 0 && isCoreExposed(-1));
+                            const nextObj = laneTowers[0] || rivalCore || state.towers.find(t => t.team === -1 && t.hp > 0);
+                            if (nextObj && Math.hypot(nextObj.x - ally.x, nextObj.y - ally.y) > ally.range * 0.85) {
+                                goalX = nextObj.x;
+                                goalY = nextObj.y;
+                            }
+                        }
+                    }
+                }
+
+                const routed = getLaneRoutedWaypoint(ally, goalX, goalY);
+                moveUnitWithObstacles(ally, routed.x, routed.y, curSpeed * dt);
+
+                let fireMult = 1.0;
+                if (state.buffs.overclock > 0) fireMult += 0.30;
+                if (state.buffs.illStim > 0) fireMult += 0.60;
+                ally.attackTimer -= dt * fireMult;
+
+                if (ally.attackTimer <= 0) {
+                    let target = null;
+                    if (ally.focusEnemyIdx !== null && state.enemies[ally.focusEnemyIdx] && state.enemies[ally.focusEnemyIdx].hp > 0) {
+                        const fTarget = state.enemies[ally.focusEnemyIdx];
+                        if (Math.hypot(fTarget.x - ally.x, fTarget.y - ally.y) <= ally.range) {
+                            target = fTarget;
+                        }
+                    }
+                    if (!target && ally.focusTowerId !== null) {
+                        const fStruct = [...state.towers, ...state.cores, ...(state.daemonBoss ? [state.daemonBoss] : [])].find(t => t.id === ally.focusTowerId && t.hp > 0);
+                        if (fStruct && Math.hypot(fStruct.x - ally.x, fStruct.y - ally.y) <= ally.range) {
+                            target = fStruct;
+                        }
+                    }
+                    if (!target) {
+                        const cand = findNearestTarget(ally, state.enemies);
+                        if (cand && Math.hypot(cand.x - ally.x, cand.y - ally.y) <= ally.range) {
+                            target = cand;
+                        }
+                    }
+                    if (!target && state.daemonBoss && state.daemonBoss.hp > 0) {
+                        if (Math.hypot(state.daemonBoss.x - ally.x, state.daemonBoss.y - ally.y) <= ally.range) {
+                            target = state.daemonBoss;
+                        }
+                    }
+                    if (!target) {
+                        const enemyStructs = [
+                            ...state.towers.filter(t => t.team === -1 && t.hp > 0),
+                            ...state.cores.filter(c => c.team === -1 && c.hp > 0 && isCoreExposed(-1))
+                        ];
+                        const candStruct = findNearestTarget(ally, enemyStructs);
+                        if (candStruct && Math.hypot(candStruct.x - ally.x, candStruct.y - ally.y) <= ally.range) {
+                            target = candStruct;
+                        }
+                    }
+                    if (!target) {
+                        const enemyMinions = state.minions.filter(m => m.team === -1 && m.hp > 0);
+                        const candMinion = findNearestTarget(ally, enemyMinions);
+                        if (candMinion && Math.hypot(candMinion.x - ally.x, candMinion.y - ally.y) <= ally.range) {
+                            target = candMinion;
+                        }
+                    }
+                    if (target) {
+                        ally.attackTimer = ally.fireCd;
+                        ally.ultCharge = Math.min(100, (ally.ultCharge || 0) + 9);
+                        fireProjectile(ally, target, true);
+                    }
+                }
+            });
+
+            // Update Enemies
+            state.enemies.forEach(enemy => {
+                if (enemy.hp <= 0) {
+                    enemy.respawnTimer -= dt;
+                    if (enemy.respawnTimer <= 0) {
+                        const isTop = enemy.assignedLane === 'TOP';
+                        enemy.hp = enemy.maxHp;
+                        enemy.x = 0.89;
+                        enemy.y = isTop ? 0.22 : 0.78;
+                    }
+                    return;
+                }
+
+                if (enemy.stunTimer > 0) {
+                    enemy.stunTimer -= dt;
+                    return;
+                }
+                if (enemy.speedBoostTimer > 0) enemy.speedBoostTimer -= dt;
+                if (enemy.slowTimer > 0) enemy.slowTimer -= dt;
+
+                // REGEN_HACK Telemetry Visual Clue (faint floating '+' particles outside Tactician pulses)
+                if (enemy.cheat === 'REGEN_HACK' && enemy.hp < enemy.maxHp) {
+                    enemy.hp = Math.min(enemy.maxHp, enemy.hp + 26 * dt);
+                    enemy.regenParticleTimer = (enemy.regenParticleTimer || 0) - dt;
+                    if (enemy.regenParticleTimer <= 0) {
+                        enemy.regenParticleTimer = 0.75;
+                        spawnFloatingText(enemy.x, enemy.y - 0.025, '+', '#4ade80');
+                    }
+                }
+
+                state.speedPads.forEach(pad => {
+                    if (Math.hypot(enemy.x - pad.x, enemy.y - pad.y) <= pad.r) {
+                        enemy.speedBoostTimer = 2.5;
+                    }
+                });
+
+                if (enemy.cls === 'Tactician') {
+                    enemy.healPulseTimer -= dt;
+                    if (enemy.healPulseTimer <= 0) {
+                        enemy.healPulseTimer = 4.8;
+                        state.enemies.forEach(teammate => {
+                            if (teammate.hp > 0 && Math.hypot(teammate.x - enemy.x, teammate.y - enemy.y) < 0.22) {
+                                teammate.hp = Math.min(teammate.maxHp, teammate.hp + 48);
+                            }
+                        });
+                    }
+                }
+
+                let speedMult = 1.0;
+                if (enemy.speedBoostTimer > 0) speedMult += 0.45;
+                if (enemy.slowTimer > 0) speedMult *= 0.60;
+
+                const nearestAlly = findNearestTarget(enemy, state.allies);
+                const allyTowers = state.towers.filter(t => t.team === 1 && t.hp > 0);
+                const allyCore = state.cores.find(c => c.team === 1 && c.hp > 0 && isCoreExposed(1));
+                const laneObj = allyTowers.find(t => t.lane === enemy.assignedLane) || allyTowers[0] || allyCore;
+
+                let goalX = 0.22;
+                let goalY = enemy.assignedLane === 'TOP' ? 0.23 : 0.77;
+
+                if (nearestAlly && Math.hypot(nearestAlly.x - enemy.x, nearestAlly.y - enemy.y) < 0.32) {
+                    if (Math.hypot(nearestAlly.x - enemy.x, nearestAlly.y - enemy.y) > enemy.range * 0.82) {
+                        goalX = nearestAlly.x;
+                        goalY = nearestAlly.y;
+                    } else {
+                        goalX = enemy.x;
+                        goalY = enemy.y;
+                    }
+                } else if (laneObj) {
+                    if (Math.hypot(laneObj.x - enemy.x, laneObj.y - enemy.y) > enemy.range * 0.82) {
+                        goalX = laneObj.x;
+                        goalY = laneObj.y;
+                    } else {
+                        goalX = enemy.x;
+                        goalY = enemy.y;
+                    }
+                }
+
+                const routed = getLaneRoutedWaypoint(enemy, goalX, goalY);
+                moveUnitWithObstacles(enemy, routed.x, routed.y, enemy.moveSpeed * speedMult * dt);
+
+                const aimFireMult = enemy.cheat === 'AIMBOT' ? 1.45 : 1.0;
+                enemy.attackTimer -= dt * aimFireMult;
+                if (enemy.attackTimer <= 0) {
+                    const effectiveRange = enemy.cheat === 'WALLHACK' ? enemy.range * 1.25 : enemy.range;
+                    let target = null;
+                    if (nearestAlly && Math.hypot(nearestAlly.x - enemy.x, nearestAlly.y - enemy.y) <= effectiveRange) {
+                        target = nearestAlly;
+                    } else if (state.daemonBoss && state.daemonBoss.hp > 0 && Math.hypot(state.daemonBoss.x - enemy.x, state.daemonBoss.y - enemy.y) <= effectiveRange) {
+                        target = state.daemonBoss;
+                    } else if (laneObj && Math.hypot(laneObj.x - enemy.x, laneObj.y - enemy.y) <= effectiveRange) {
+                        target = laneObj;
+                    } else {
+                        const allyMinions = state.minions.filter(m => m.team === 1 && m.hp > 0);
+                        const candM = findNearestTarget(enemy, allyMinions);
+                        if (candM && Math.hypot(candM.x - enemy.x, candM.y - enemy.y) <= effectiveRange) {
+                            target = candM;
+                        }
+                    }
+                    if (target) {
+                        enemy.attackTimer = enemy.fireCd;
+                        fireProjectile(enemy, target, false);
+                    }
+                }
+            });
+
+            // Update Projectiles, Cover, Boss & Siege Tower Collisions
+            for (let i = state.projectiles.length - 1; i >= 0; i--) {
+                const p = state.projectiles[i];
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.life -= dt;
+
+                if (p.life <= 0 || p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) {
+                    state.projectiles.splice(i, 1);
+                    continue;
+                }
+
+                // Vanguard Aegis Firewall Shield Block
+                if (!p.fromAlly) {
+                    let blockedByAegis = false;
+                    for (const a of state.allies) {
+                        if (a.hp > 0 && a.aegisTimer > 0 && Math.hypot(a.x - p.x, a.y - p.y) < 0.045) {
+                            spawnParticles(p.x, p.y, '#38bdf8', 5);
+                            spawnFloatingText(a.x, a.y - 0.03, 'BLOCKED', '#38bdf8');
+                            blockedByAegis = true;
+                            break;
+                        }
+                    }
+                    if (blockedByAegis) {
+                        state.projectiles.splice(i, 1);
+                        continue;
+                    }
+                }
+
+                if (!p.ignoresCover) {
+                    let hitCover = false;
+                    for (let cIdx = state.covers.length - 1; cIdx >= 0; cIdx--) {
+                        const cov = state.covers[cIdx];
+                        if (cov.hp > 0 && p.x >= cov.x && p.x <= cov.x + cov.w && p.y >= cov.y && p.y <= cov.y + cov.h) {
+                            cov.hp = Math.max(0, cov.hp - p.dmg);
+                            spawnParticles(p.x, p.y, '#94a3b8', 4);
+                            if (cov.hp <= 0) {
+                                addBattleLog('ARENA', 'Destructible lane barrier shattered!', 'text-amber-400');
+                            }
+                            hitCover = true;
+                            break;
+                        }
+                    }
+                    if (hitCover) {
+                        state.projectiles.splice(i, 1);
+                        continue;
+                    }
+                }
+
+                // Check Overlord Daemon Boss hits
+                if (state.daemonBoss && state.daemonBoss.hp > 0 && !p.fromBoss) {
+                    const boss = state.daemonBoss;
+                    if (Math.hypot(boss.x - p.x, boss.y - p.y) < 0.042) {
+                        boss.hp = Math.max(0, boss.hp - p.dmg);
+                        spawnParticles(boss.x, boss.y, '#c084fc', 6);
+                        if (p.isCrit) spawnFloatingText(boss.x, boss.y - 0.04, 'CRIT!', '#fde047');
+                        if (boss.hp <= 0) {
+                            handleDaemonDefeated(p.fromAlly);
+                        }
+                        state.projectiles.splice(i, 1);
+                        continue;
+                    }
+                }
+
+                // Check Siege Tower hits
+                let hitTower = false;
+                for (const tower of state.towers) {
+                    if (tower.hp <= 0) continue;
+                    const isOpposingTower = (p.fromAlly && tower.team === -1) || (!p.fromAlly && tower.team === 1);
+                    if (isOpposingTower && Math.hypot(tower.x - p.x, tower.y - p.y) < 0.032) {
+                        tower.hp = Math.max(0, tower.hp - p.dmg);
+                        spawnParticles(tower.x, tower.y, p.color, 6);
+                        if (tower.hp <= 0) {
+                            AudioEngine.towerDestroy();
+                            spawnParticles(tower.x, tower.y, tower.team === 1 ? '#38bdf8' : '#fb7185', 22);
+                            if (tower.team === -1) {
+                                state.scoreAlly += 320;
+                                addBattleLog('SIEGE', `DESTROYED ${tower.code} TOWER! (+320 PTS)`, 'text-cyan-300');
+                            } else {
+                                state.scoreEnemy += 320;
+                                addBattleLog('WARNING', `${tower.code} TOWER DESTROYED BY RIVALS! (+320 PTS)`, 'text-rose-400');
+                            }
+                        }
+                        hitTower = true;
+                        break;
+                    }
+                }
+                if (hitTower) {
+                    state.projectiles.splice(i, 1);
+                    continue;
+                }
+
+                // Check Exposed Main Core Nexus hits
+                let hitCore = false;
+                for (const core of state.cores) {
+                    if (core.hp <= 0 || !isCoreExposed(core.team)) continue;
+                    const isOpposingCore = (p.fromAlly && core.team === -1) || (!p.fromAlly && core.team === 1);
+                    if (isOpposingCore && Math.hypot(core.x - p.x, core.y - p.y) < 0.042) {
+                        core.hp = Math.max(0, core.hp - p.dmg);
+                        spawnParticles(core.x, core.y, p.color, 7);
+                        if (core.hp <= 0) {
+                            AudioEngine.towerDestroy();
+                            spawnParticles(core.x, core.y, core.team === 1 ? '#38bdf8' : '#fb7185', 32);
+                            if (core.team === -1) {
+                                state.scoreAlly += 750;
+                                addBattleLog('CORE BREACH', 'RIVAL MAIN CORE DEMOLISHED! INSTANT VICTORY!', 'text-cyan-300');
+                                concludeMatch(true, false);
+                            } else {
+                                state.scoreEnemy += 750;
+                                addBattleLog('CORE LOST', 'ALLIED MAIN CORE DESTROYED BY RIVALS!', 'text-rose-400');
+                                concludeMatch(false, false);
+                            }
+                            return;
+                        }
+                        hitCore = true;
+                        break;
+                    }
+                }
+                if (hitCore) {
+                    state.projectiles.splice(i, 1);
+                    continue;
+                }
+
+                // Check Cyber-Minion hits
+                let hitMinion = false;
+                for (const m of state.minions) {
+                    if (m.hp <= 0) continue;
+                    const isOpposingM = (p.fromAlly && m.team === -1) || (!p.fromAlly && m.team === 1);
+                    if (isOpposingM && Math.hypot(m.x - p.x, m.y - p.y) < 0.018) {
+                        m.hp = Math.max(0, m.hp - p.dmg);
+                        spawnParticles(m.x, m.y, p.color, 3);
+                        if (m.hp <= 0) {
+                            if (p.fromAlly) state.scoreAlly += 15;
+                            else state.scoreEnemy += 15;
+                        }
+                        hitMinion = true;
+                        break;
+                    }
+                }
+                if (hitMinion) {
+                    state.projectiles.splice(i, 1);
+                    continue;
+                }
+
+                const targets = p.fromAlly ? state.enemies : state.allies;
+                let hitUnit = false;
+                for (const u of targets) {
+                    if (u.hp <= 0) continue;
+                    if (Math.hypot(u.x - p.x, u.y - p.y) < 0.025) {
+                        if (!p.fromAlly) {
+                            let dodge = 0;
+                            if (state.buffs.smoke > 0) dodge = Math.max(dodge, 0.55);
+                            if (state.buffs.illGhost > 0) dodge = Math.max(dodge, 0.95);
+                            if (Math.random() < dodge) {
+                                spawnParticles(u.x, u.y, '#818cf8', 5);
+                                spawnFloatingText(u.x, u.y - 0.03, 'EVADED', '#a5b4fc');
+                                hitUnit = true;
+                                break;
+                            }
+                        }
+
+                        u.hp = Math.max(0, u.hp - p.dmg);
+                        spawnParticles(u.x, u.y, p.color, p.isCrit ? 9 : 5);
+                        if (p.isCrit) {
+                            spawnFloatingText(u.x, u.y - 0.035, 'CRIT!', '#fde047');
+                        }
+                        if (u.hp <= 0) {
+                            handleUnitDowned(u, u.isAlly);
+                        }
+                        hitUnit = true;
+                        break;
+                    }
+                }
+                if (hitUnit) {
+                    state.projectiles.splice(i, 1);
+                }
             }
 
-            if (target) {
-                tw.cd = 1.15;
-                const dmg = target.maxHp === 115 ? 42 : 48;
-                target.hp = Math.max(0, target.hp - dmg);
-                battle.projectiles.push({
-                    x1: tw.x, y1: tw.y, x2: target.x, y2: target.y,
-                    color: tw.team === 1 ? '#22d3ee' : '#f43f5e', life: 0.18, maxLife: 0.18, width: 3.2
+            // Update Particles
+            for (let i = state.particles.length - 1; i >= 0; i--) {
+                const pt = state.particles[i];
+                pt.x += pt.vx * dt;
+                pt.y += pt.vy * dt;
+                pt.life -= dt;
+                if (pt.life <= 0) state.particles.splice(i, 1);
+            }
+        }
+
+        function findNearestTarget(unit, list) {
+            let best = null;
+            let bestDist = 999;
+            for (const cand of list) {
+                if (cand.hp <= 0) continue;
+                const d = Math.hypot(cand.x - unit.x, cand.y - unit.y);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = cand;
+                }
+            }
+            return best;
+        }
+
+        function moveUnitWithObstacles(unit, destX, destY, step) {
+            const dx = destX - unit.x;
+            const dy = destY - unit.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < 0.002) return;
+
+            let nx = unit.x + (dx / dist) * Math.min(step, dist);
+            let ny = unit.y + (dy / dist) * Math.min(step, dist);
+
+            for (const jb of state.jungleBlocks) {
+                const pad = 0.016;
+                if (nx > jb.x - pad && nx < jb.x + jb.w + pad && ny > jb.y - pad && ny < jb.y + jb.h + pad) {
+                    nx = unit.x + (dx >= 0 ? step * 0.75 : -step * 0.75);
+                    ny = unit.y;
+                    break;
+                }
+            }
+
+            for (const cov of state.covers) {
+                if (cov.hp <= 0) continue;
+                const pad = 0.018;
+                if (nx > cov.x - pad && nx < cov.x + cov.w + pad && ny > cov.y - pad && ny < cov.y + cov.h + pad) {
+                    ny = unit.y + (unit.y < cov.y + cov.h / 2 ? -step : step);
+                    nx = unit.x;
+                    break;
+                }
+            }
+
+            unit.x = Math.max(0.04, Math.min(0.96, nx));
+            unit.y = Math.max(0.07, Math.min(0.93, ny));
+        }
+
+        function fireProjectile(attacker, target, fromAlly) {
+            const dx = target.x - attacker.x;
+            const dy = target.y - attacker.y;
+            const dist = Math.max(0.001, Math.hypot(dx, dy));
+            const speed = 0.44;
+
+            if (state.laserSoundTimer <= 0) {
+                state.laserSoundTimer = 0.14;
+                AudioEngine.laser();
+            }
+
+            let dmg = attacker.dmg;
+            let isCrit = false;
+
+            if (fromAlly) {
+                let critChance = attacker.critChance;
+                if (state.buffs.daemonOverdrive > 0) {
+                    dmg *= 1.25;
+                }
+                if (state.buffs.killbox > 0) {
+                    dmg *= 1.35;
+                    critChance += 0.25;
+                }
+                if (state.buffs.illAim > 0) {
+                    dmg *= 1.85;
+                    critChance = 1.0;
+                }
+                if (Math.random() < critChance) {
+                    dmg *= 1.5;
+                    isCrit = true;
+                }
+            } else {
+                if (attacker.cheat === 'DMG_HACK') dmg *= 2.4;
+                if (attacker.cheat === 'AIMBOT') {
+                    dmg *= 1.35;
+                    isCrit = true;
+                }
+            }
+
+            state.projectiles.push({
+                x: attacker.x,
+                y: attacker.y,
+                vx: (dx / dist) * speed,
+                vy: (dy / dist) * speed,
+                dmg: Math.round(dmg),
+                isCrit,
+                fromAlly,
+                ignoresCover: !fromAlly && attacker.cheat === 'WALLHACK',
+                color: fromAlly ? (isCrit ? '#fde047' : '#22d3ee') : '#fb7185',
+                life: 1.4
+            });
+        }
+
+        function handleUnitDowned(unit, isAlly) {
+            unit.deaths += 1;
+            unit.respawnTimer = unit.respawnMax + (unit.deaths - 1) * 1.5;
+            spawnParticles(unit.x, unit.y, isAlly ? '#38bdf8' : '#f43f5e', 16);
+
+            if (isAlly) {
+                state.scoreEnemy += 120;
+                addBattleLog('DOWNED', `${unit.name} eliminated! Revive beacon in ${unit.respawnTimer.toFixed(1)}s.`, 'text-rose-400');
+            } else {
+                state.scoreAlly += 120;
+                addBattleLog('TAKEDOWN', `Eliminated rival ${unit.code} (${unit.cls})! (+120 PTS)`, 'text-emerald-400');
+            }
+        }
+
+        function spawnParticles(x, y, color, count) {
+            for (let i = 0; i < count; i++) {
+                const ang = Math.random() * Math.PI * 2;
+                const spd = 0.03 + Math.random() * 0.09;
+                state.particles.push({
+                    x, y,
+                    vx: Math.cos(ang) * spd,
+                    vy: Math.sin(ang) * spd,
+                    color,
+                    life: 0.35 + Math.random() * 0.25
                 });
-                if (target.hp <= 0 && target.team && target.cls) {
-                    handleUnitElimination(target, null);
+            }
+        }
+
+        // --- PLAY STRATEGY CARD ---
+        function playStrategyCard(handIdx) {
+            if (!state.inBattle || state.paused || state.timeoutActive || state.counterAuditActive) return;
+            const cardId = state.hand[handIdx];
+            if (!cardId) return;
+            const card = ALL_CARD_MAP[cardId];
+            if (!card) return;
+
+            AudioEngine.card();
+            card.play(state);
+            const [consumedId] = state.hand.splice(handIdx, 1);
+            if (consumedId) state.discardPile.push(consumedId);
+
+            if (card.isIllegal) {
+                const preset = DIFFICULTIES[state.difficulty] || DIFFICULTIES.pro;
+                const personaHeatMult = state.currentPersona.heatGainMult || 1.0;
+                state.illegalUsedTotal += 1;
+                state.illegalUsedThisMatch += 1;
+                const obfMult = Math.max(0.34, 1 - state.passives.obfuscator * 0.22);
+                const heatAdded = Math.round(card.heat * obfMult * preset.heatMult * personaHeatMult);
+                state.suspicion = Math.min(100, state.suspicion + heatAdded);
+                showToast('EXPLOIT INJECTED', `${card.name} active! Rival Suspicion +${heatAdded}%.`, 'border-rose-500');
+
+                if (state.suspicion >= 100) {
+                    if (!state.counterAuditUsedThisMatch) {
+                        startCounterAuditEvent();
+                    } else {
+                        setTimeout(() => triggerRivalCounterBS(), 350);
+                    }
+                }
+            }
+
+            renderStrategyHand();
+            updateAllHUD();
+        }
+
+        // --- COUNTER-AUDIT DEFENSE EVENT (ONCE PER MATCH AT 100% SUSPICION) ---
+        function startCounterAuditEvent() {
+            state.counterAuditUsedThisMatch = true;
+            state.counterAuditActive = true;
+            state.counterAuditTimer = 3.0;
+            state.counterAuditClicks = 0;
+            AudioEngine.buzzer();
+            document.getElementById('counter-audit-overlay').classList.remove('hidden');
+            addBattleLog('ALERT', 'Rival Coach initiated telemetry audit! Scramble logs within 3.0s!', 'text-rose-400');
+        }
+
+        function advanceCounterAuditWipe() {
+            if (!state.counterAuditActive) return;
+            AudioEngine.click();
+            state.counterAuditClicks += 1;
+            if (state.counterAuditClicks >= 6) {
+                state.counterAuditActive = false;
+                state.suspicion = 55;
+                document.getElementById('counter-audit-overlay').classList.add('hidden');
+                AudioEngine.capture();
+                showToast('LOGS SCRAMBLED!', 'Telemetry wiped in time! Rival Suspicion dropped to 55%.', 'border-emerald-500');
+                addBattleLog('EVADED AUDIT', 'Packet logs scrambled! Rival audit deflected (-45% Suspicion).', 'text-emerald-300');
+                updateAllHUD();
+            }
+        }
+
+        function triggerRivalCounterBS() {
+            if (!state.inBattle) return;
+            AudioEngine.buzzer();
+            state.inBattle = false;
+            state.lives = Math.max(0, state.lives - 1);
+            state.cash = Math.max(0, state.cash - 6000);
+            state.morale = Math.max(20, state.morale - 20);
+            showToast('BUSTED BY RIVAL COACH!', 'Opposing coach slammed CALL BS! Instant forfeit & -$6,000 fine!', 'border-rose-600');
+            openPressConference(false, true, 'BUSTED FOR ILLEGAL TELEMETRY');
+        }
+
+        // --- CALL BS REFEREE AUDIT ---
+        function openBsModal() {
+            if (!state.inBattle || state.counterAuditActive) return;
+            AudioEngine.buzzer();
+            state.paused = true;
+            state.bsSelectedTarget = state.inspectedEnemyIdx;
+            renderBsModalOptions();
+            document.getElementById('bs-modal').classList.remove('hidden');
+        }
+
+        function renderBsModalOptions() {
+            const tGrid = document.getElementById('bs-target-grid');
+            tGrid.innerHTML = state.enemies.map((e, i) => `
+                <button data-bs-target="${i}" class="p-2 rounded-lg border text-left text-xs font-mono-tech transition ${state.bsSelectedTarget === i ? 'bg-rose-500/20 border-rose-500 text-white' : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-600'}">
+                    <div class="font-bold">${e.code} • ${e.cls}</div>
+                    <div class="text-[10px] opacity-75">${e.name}</div>
+                </button>
+            `).join('');
+
+            const cGrid = document.getElementById('bs-cheat-grid');
+            cGrid.innerHTML = CHEAT_TYPES.map(c => `
+                <button data-bs-cheat="${c.id}" class="p-2 rounded-lg border text-left text-xs transition ${state.bsSelectedCheat === c.id ? 'bg-rose-500/20 border-rose-500 text-white' : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-600'}">
+                    <div class="font-bold">${c.label}</div>
+                    <div class="text-[10px] opacity-75 mt-0.5">${c.desc}</div>
+                </button>
+            `).join('');
+
+            tGrid.querySelectorAll('button').forEach(btn => {
+                btn.onclick = () => { state.bsSelectedTarget = Number(btn.dataset.bsTarget); renderBsModalOptions(); };
+            });
+            cGrid.querySelectorAll('button').forEach(btn => {
+                btn.onclick = () => { state.bsSelectedCheat = btn.dataset.bsCheat; renderBsModalOptions(); };
+            });
+        }
+
+        function submitBsCharge() {
+            document.getElementById('bs-modal').classList.add('hidden');
+            const target = state.enemies[state.bsSelectedTarget];
+            if (target && target.cheat === state.bsSelectedCheat) {
+                const bounty = 8500 + state.round * 1500 + state.passives.bounty_net * 3500;
+                state.cash += bounty;
+                state.bsCaughtCount += 1;
+                state.morale = Math.min(100, state.morale + 10);
+                AudioEngine.capture();
+                showToast('BS CONFIRMED! CHEATER BANNED', `${target.code} busted for ${state.bsSelectedCheat}! Bounty +$${bounty.toLocaleString()}.`, 'border-emerald-500');
+                concludeMatch(true, true, `${target.code} DISQUALIFIED (${state.bsSelectedCheat})`);
+            } else {
+                state.lives = Math.max(0, state.lives - 1);
+                state.cash = Math.max(0, state.cash - 4000);
+                state.morale = Math.max(20, state.morale - 12);
+                showToast('FALSE BS CALL!', `League audit cleared ${target.code}. Lost 1 Integrity Heart & -$4,000.`, 'border-rose-500');
+                updateAllHUD();
+                if (state.lives <= 0) {
+                    triggerGameOver(false, 'Your managerial license was revoked after losing all League Integrity Hearts.');
+                } else {
+                    state.paused = false;
                 }
             }
         }
-    });
 
-    battle.cores.forEach(core => {
-        if (core.hp <= 0) return;
-        core.cd = (core.cd || 0) - dt;
-        if (core.cd <= 0) {
-            // Rival Nexus Core cannot target allied players while TOWER_SPOOF.DLL is active
-            if (core.team === -1 && towerSpoofActive) return;
+        // --- CONCLUDE MATCH & POST-GAME PRESS CONFERENCE ---
+        function concludeMatch(won, viaBs, customSub = '') {
+            state.inBattle = false;
+            state.paused = false;
 
-            const oppUnits = core.team === 1 ? battle.enemies : battle.allies;
-            const target = oppUnits.find(u => u.hp > 0 && isUnitVisibleToTeam(u, core.team, battle) && Math.hypot(u.x - core.x, u.y - core.y) < 0.21);
-            if (target) {
-                core.cd = 1.0;
-                target.hp = Math.max(0, target.hp - 55);
-                battle.projectiles.push({
-                    x1: core.x, y1: core.y, x2: target.x, y2: target.y,
-                    color: core.team === 1 ? '#38bdf8' : '#fb7185', life: 0.2, maxLife: 0.2, width: 3.6
-                });
-                if (target.hp <= 0) handleUnitElimination(target, null);
+            const basePrize = won ? (6500 + state.round * 1400) : 2200;
+            state.cash += basePrize;
+            if (won) {
+                state.wins += 1;
+                state.morale = Math.min(100, state.morale + 6);
+            } else {
+                state.morale = Math.max(20, state.morale - 8);
+                if (!viaBs && state.suspicion < 100) {
+                    state.lives = Math.max(0, state.lives - 1);
+                }
             }
-        }
-    });
-}
 
-// --- OVERLORD DAEMON BOSS AI ---
-function updateBoss(dt) {
-    const boss = battle.boss;
-    if (!boss.active || boss.hp <= 0) return;
-    boss.cooldown -= dt;
-    if (boss.cooldown <= 0) {
-        const allLiving = [...battle.allies, ...battle.enemies].filter(u => u.hp > 0 && !u.stealthed);
-        const nearby = allLiving.filter(u => Math.hypot(u.x - boss.x, u.y - boss.y) < 0.22);
-        if (nearby.length > 0) {
-            boss.cooldown = 1.35;
-            const target = nearby[Math.floor(Math.random() * nearby.length)];
-            target.hp = Math.max(0, target.hp - 36);
-            battle.projectiles.push({
-                x1: boss.x, y1: boss.y, x2: target.x, y2: target.y,
-                color: '#a855f7', life: 0.18, maxLife: 0.18, width: 3.0
+            updateAllHUD();
+
+            if (state.lives <= 0) {
+                triggerGameOver(false, 'Eliminated from the Cyber-League after running out of Integrity Hearts.');
+                return;
+            }
+
+            const headline = viaBs
+                ? `FORFEIT WIN — ${customSub}`
+                : won
+                    ? `ROUND ${state.round} VICTORY (+$${basePrize.toLocaleString()})`
+                    : `ROUND ${state.round} DEFEAT (+$${basePrize.toLocaleString()} CONSOLATION)`;
+
+            openPressConference(won, viaBs, headline);
+        }
+
+        function openPressConference(won, viaBs, headline) {
+            document.getElementById('press-match-headline').textContent = headline;
+            document.getElementById('press-result-banner').innerHTML = `
+                Final Score: <span class="text-cyan-400 font-bold">${Math.round(state.scoreAlly)}</span> vs <span class="text-rose-400 font-bold">${Math.round(state.scoreEnemy)}</span> •
+                Illegal Scripts Flagged: <span class="text-amber-300 font-bold">${state.illegalUsedThisMatch}</span> •
+                Current Funds: <span class="text-emerald-400 font-bold">$${state.cash.toLocaleString()}</span>
+            `;
+
+            const q1 = won
+                ? {
+                    outlet: 'CYBER-SPORTS WEEKLY',
+                    text: 'Dominant lane control across both relays today. How do you explain your squad’s sudden burst of tactical efficiency?',
+                    choices: [
+                        { label: 'TRUTHFUL / HUMBLE: "Strict scrim drills and disciplined lane rotations."', type: 'truth' },
+                        { label: 'HYPE / TRASH-TALK: "Nobody in this league can match our raw mechanics!"', type: 'hype' },
+                        { label: 'MEDIA BLUFF: "We played with zero custom macros—100% pure organic inputs."', type: 'bluff' }
+                    ]
+                }
+                : {
+                    outlet: 'ESPORTS INSIDER',
+                    text: 'A tough stumble on the main stage. Critics are questioning your roster’s stamina and bridge rotations—what went wrong?',
+                    choices: [
+                        { label: 'TRUTHFUL / HUMBLE: "We mismanaged fatigue and take full responsibility."', type: 'truth' },
+                        { label: 'HYPE / TRASH-TALK: "Enjoy the fluke win—next round we sweep the bracket."', type: 'hype' },
+                        { label: 'MEDIA BLUFF: "Server lag spikes sabotaged our comms—league logs prove it."', type: 'bluff' }
+                    ]
+                };
+
+            const q2 = {
+                outlet: 'UNDERGROUND WIRE',
+                text: 'Anonymous packet sniffers reported unusual sub-millisecond spikes during lane skirmishes. Care to comment before the league closes the log?',
+                choices: [
+                    { label: 'TRUTHFUL / HUMBLE: "Our analysts will submit full hardware telemetry for review."', type: 'truth' },
+                    { label: 'HYPE / TRASH-TALK: "Tell rival coaches to stop crying and upgrade their reaction times."', type: 'hype' },
+                    { label: 'MEDIA BLUFF: "Those spikes came strictly from the opposing booth’s overclocked rigs!"', type: 'bluff' }
+                ]
+            };
+
+            state.pressQuestions = [q1, q2];
+            state.pressIdx = 0;
+            renderPressQuestion();
+            document.getElementById('press-modal').classList.remove('hidden');
+        }
+
+        function renderPressQuestion() {
+            const q = state.pressQuestions[state.pressIdx];
+            document.getElementById('press-q-counter').textContent = `QUESTION ${state.pressIdx + 1} / ${state.pressQuestions.length}`;
+            document.getElementById('press-reporter-name').textContent = q.outlet;
+            document.getElementById('press-question-text').textContent = `"${q.text}"`;
+
+            const list = document.getElementById('press-choices-list');
+            list.innerHTML = q.choices.map((ch, idx) => `
+                <button data-press-choice="${idx}" class="w-full p-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/50 text-left text-xs font-semibold text-slate-200 transition">
+                    ${ch.label}
+                </button>
+            `).join('');
+
+            list.querySelectorAll('button').forEach(btn => {
+                btn.onclick = () => resolvePressChoice(q.choices[Number(btn.dataset.pressChoice)]);
             });
-            if (target.hp <= 0) handleUnitElimination(target, null);
         }
-    }
-}
 
-// --- MAP INTERACTABLES (SPEED PADS & NANO-MED STATIONS) ---
-function updateMapInteractables(dt) {
-    battle.speedPads.forEach(pad => {
-        if (pad.cd > 0) pad.cd = Math.max(0, pad.cd - dt);
-        if (pad.cd <= 0) {
-            const visitor = [...battle.allies, ...battle.enemies].find(u => u.hp > 0 && Math.hypot(u.x - pad.x, u.y - pad.y) <= pad.r);
-            if (visitor) {
-                visitor.speedBoostTimer = 4.0;
-                pad.cd = 8.0;
-                spawnFloatingText(pad.x, pad.y - 0.03, 'SPEED BOOST!', '#22d3ee');
+        function resolvePressChoice(choice) {
+            AudioEngine.click();
+            if (choice.type === 'truth') {
+                state.cash += 2500;
+                state.roster.forEach(p => p.tiredness = Math.max(0, p.tiredness - 12));
+                showToast('SPONSOR BONUS', 'Humility praised! +$2,500 & -12% Squad Tiredness.', 'border-emerald-500');
+            } else if (choice.type === 'hype') {
+                state.cash += 4500;
+                state.nextMatchAllyDmgBonus += 0.12;
+                state.nextMatchEnemyBoost += 0.08;
+                showToast('VIRAL SOUND-BITE', '+$4,500 sponsor hype & +12% next-round DMG (rivals enraged +8%)!', 'border-amber-500');
+            } else if (choice.type === 'bluff') {
+                const caughtLying = state.illegalUsedThisMatch > 0 && Math.random() < (0.45 + state.illegalUsedThisMatch * 0.2);
+                if (caughtLying) {
+                    state.cash = Math.max(0, state.cash - 4500);
+                    state.morale = Math.max(20, state.morale - 15);
+                    showToast('PRESS CALLED BS!', 'Journalists exposed telemetry logs! -$4,500 PR fine & -15% Morale.', 'border-rose-500');
+                } else {
+                    state.cash += 6500;
+                    state.morale = Math.min(100, state.morale + 8);
+                    showToast('BLUFF SUCCEEDED!', 'Media bought your spin! Massive +$6,500 sponsor payout.', 'border-cyan-400');
+                }
+            }
+
+            updateAllHUD();
+            state.pressIdx += 1;
+            if (state.pressIdx < state.pressQuestions.length) {
+                renderPressQuestion();
+            } else {
+                document.getElementById('press-modal').classList.add('hidden');
+                if (state.round >= state.maxRounds) {
+                    triggerGameOver(true, 'You conquered all 8 rounds of the Cyber-League Finals!');
+                } else {
+                    enterLockerRoomHQ();
+                }
             }
         }
-    });
 
-    battle.medStations.forEach(med => {
-        if (med.cd > 0) med.cd = Math.max(0, med.cd - dt);
-        if (med.cd <= 0) {
-            const injured = [...battle.allies, ...battle.enemies].find(u => u.hp > 0 && u.hp < u.maxHp * 0.9 && Math.hypot(u.x - med.x, u.y - med.y) <= 0.045);
-            if (injured) {
-                injured.hp = Math.min(injured.maxHp, injured.hp + 135);
-                injured.medRunActive = false;
-                med.cd = 12.0;
-                spawnFloatingText(med.x, med.y - 0.03, '+135 MED KIT', '#34d399');
-            }
-        }
-    });
-}
-
-// --- TELEMETRY STREAM UPDATES ---
-function renderTelemetryWaveforms() {
-    if (!battle) return;
-    const enemy = battle.enemies[battle.inspectedEnemyIdx] || battle.enemies[0];
-    const hiveSpikeActive = battle.buffs.hiveMindSync > 0;
-
-    let apm = 215 + (Math.random() - 0.5) * 32;
-    let pkt = 99.1 + Math.random() * 0.8;
-
-    if (enemy.isCheater) {
-        if (enemy.cheatType === 'aimbot') apm = 365 + Math.random() * 95;
-        if (enemy.cheatType === 'lagswitch') pkt = Math.random() < 0.35 ? 61 + Math.random() * 14 : 98.5;
-        if (enemy.cheatType === 'dmgmod') apm = 285 + Math.random() * 40;
-    }
-
-    // Visually spike APM waveform when HIVE_MIND_SYNC.BIN is active
-    if (hiveSpikeActive) {
-        apm = 485 + Math.random() * 75;
-    }
-
-    enemy.apmHistory.push(apm);
-    enemy.apmHistory.shift();
-    enemy.pktHistory.push(pkt);
-    enemy.pktHistory.shift();
-
-    const apmLabel = hiveSpikeActive ? `${Math.round(apm)} APM [SYNC SPIKE!]` : `${Math.round(apm)} APM`;
-    document.getElementById('telemetry-apm-val').textContent = apmLabel;
-    document.getElementById('telemetry-apm-val').className = (apm > 330 || hiveSpikeActive) ? 'text-rose-400 font-bold' : 'text-cyan-400 font-bold';
-    document.getElementById('telemetry-pkt-val').textContent = `${pkt.toFixed(1)}% ${pkt < 85 ? 'DROP!' : 'OK'}`;
-    document.getElementById('telemetry-pkt-val').className = pkt < 85 ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold';
-
-    drawSparkline('apm-canvas', enemy.apmHistory, 150, 560, (apm > 330 || hiveSpikeActive) ? '#f43f5e' : '#38bdf8');
-    drawSparkline('packet-canvas', enemy.pktHistory, 50, 100, pkt < 85 ? '#f43f5e' : '#34d399');
-}
-
-function drawSparkline(canvasId, data, minVal, maxVal, strokeColor) {
-    const canvas = document.getElementById(canvasId);
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    if (canvas.width !== Math.floor(rect.width) || canvas.height !== Math.floor(rect.height)) {
-        canvas.width = Math.max(100, Math.floor(rect.width));
-        canvas.height = Math.max(30, Math.floor(rect.height));
-    }
-    const ctx = canvas.getContext('2d');
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-
-    ctx.strokeStyle = strokeColor;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    data.forEach((val, idx) => {
-        const x = (idx / (data.length - 1)) * w;
-        const norm = Math.max(0, Math.min(1, (val - minVal) / (maxVal - minVal)));
-        const y = h - 4 - norm * (h - 8);
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-}
-
-// --- CANVAS RENDERER (2-LANE MOBA + STEALTH BUSHES + FOG OF WAR) ---
-function renderArenaCanvas() {
-    const canvas = document.getElementById('arena-canvas');
-    if (!canvas || !battle) return;
-    const rect = canvas.getBoundingClientRect();
-    if (canvas.width !== Math.floor(rect.width) || canvas.height !== Math.floor(rect.height)) {
-        canvas.width = Math.max(320, Math.floor(rect.width));
-        canvas.height = Math.max(240, Math.floor(rect.height));
-    }
-    const ctx = canvas.getContext('2d');
-    const w = canvas.width;
-    const h = canvas.height;
-
-    // Background & Tactical Grid
-    ctx.fillStyle = battle.bgTint;
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.strokeStyle = battle.gridColor;
-    ctx.lineWidth = 1;
-    const step = 32;
-    for (let x = 0; x < w; x += step) {
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
-    }
-    for (let y = 0; y < h; y += step) {
-        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-    }
-
-    // Top & Bottom Lane Corridors
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-    ctx.fillRect(w * 0.04, h * 0.10, w * 0.92, h * 0.26);
-    ctx.fillRect(w * 0.04, h * 0.64, w * 0.92, h * 0.26);
-
-    // Lane Center Guide Lines
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
-    ctx.setLineDash([8, 8]);
-    ctx.beginPath();
-    ctx.moveTo(w * 0.08, h * 0.23); ctx.lineTo(w * 0.92, h * 0.23);
-    ctx.moveTo(w * 0.08, h * 0.77); ctx.lineTo(w * 0.92, h * 0.77);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Jungle Divider Wall Blocks
-    battle.jungleBlocks.forEach(b => {
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(b.x * w, b.y * h, b.w * w, b.h * h);
-        ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(b.x * w, b.y * h, b.w * w, b.h * h);
-    });
-
-    // Cover Barriers
-    battle.covers.forEach(c => {
-        ctx.fillStyle = '#1e293b';
-        ctx.fillRect(c.x * w, c.y * h, c.w * w, c.h * h);
-        ctx.strokeStyle = '#475569';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(c.x * w, c.y * h, c.w * w, c.h * h);
-    });
-
-    // Cyber-Foliage Stealth Bush Zones (Top Lane, Bottom Lane & Center Bridge Flanks)
-    if (battle.bushes) {
-        battle.bushes.forEach(b => {
-            const bx = b.x * w;
-            const by = b.y * h;
-            const bw = b.w * w;
-            const bh = b.h * h;
-
-            ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
-            ctx.fillRect(bx, by, bw, bh);
-
-            ctx.strokeStyle = 'rgba(52, 211, 153, 0.52)';
-            ctx.lineWidth = 1.2;
-            ctx.setLineDash([4, 3]);
-            ctx.strokeRect(bx, by, bw, bh);
-            ctx.setLineDash([]);
-
-            // Minimalist vector cyber-foliage chevron accents inside patch
-            ctx.strokeStyle = 'rgba(52, 211, 153, 0.38)';
-            ctx.lineWidth = 1.1;
-            for (let i = 1; i <= 3; i++) {
-                const lx = bx + (bw * i) / 4;
-                ctx.beginPath();
-                ctx.moveTo(lx - 4, by + bh * 0.68);
-                ctx.lineTo(lx, by + bh * 0.32);
-                ctx.lineTo(lx + 4, by + bh * 0.68);
-                ctx.stroke();
-            }
-        });
-    }
-
-    // Speed Pads
-    battle.speedPads.forEach(pad => {
-        const px = pad.x * w, py = pad.y * h, pr = pad.r * Math.min(w, h);
-        ctx.beginPath();
-        ctx.arc(px, py, pr, 0, Math.PI * 2);
-        ctx.fillStyle = pad.cd <= 0 ? 'rgba(6, 182, 212, 0.18)' : 'rgba(51, 65, 85, 0.15)';
-        ctx.fill();
-        ctx.strokeStyle = pad.cd <= 0 ? '#22d3ee' : '#475569';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-    });
-
-    // Nano-Med Stations
-    battle.medStations.forEach(med => {
-        const mx = med.x * w, my = med.y * h;
-        ctx.fillStyle = med.cd <= 0 ? 'rgba(16, 185, 129, 0.2)' : 'rgba(51, 65, 85, 0.2)';
-        ctx.beginPath(); ctx.arc(mx, my, 12, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = med.cd <= 0 ? '#10b981' : '#475569';
-        ctx.lineWidth = 1.5; ctx.stroke();
-        ctx.fillStyle = med.cd <= 0 ? '#34d399' : '#64748b';
-        ctx.fillRect(mx - 2, my - 6, 4, 12);
-        ctx.fillRect(mx - 6, my - 2, 12, 4);
-    });
-
-    // Nexus Cores
-    battle.cores.forEach(core => {
-        const cx = core.x * w, cy = core.y * h;
-        const isAlly = core.team === 1;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 20, 0, Math.PI * 2);
-        ctx.fillStyle = isAlly ? 'rgba(14, 165, 233, 0.22)' : 'rgba(244, 63, 94, 0.22)';
-        ctx.fill();
-        ctx.strokeStyle = isAlly ? '#38bdf8' : '#f43f5e';
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-
-        // Core HP bar
-        const hpPct = Math.max(0, core.hp / core.maxHp);
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(cx - 22, cy - 30, 44, 5);
-        ctx.fillStyle = isAlly ? '#38bdf8' : '#f43f5e';
-        ctx.fillRect(cx - 22, cy - 30, 44 * hpPct, 5);
-    });
-
-    // Lane Siege Towers
-    battle.towers.forEach(tw => {
-        if (tw.hp <= 0) return;
-        const tx = tw.x * w, ty = tw.y * h;
-        const isAlly = tw.team === 1;
-
-        ctx.beginPath();
-        ctx.arc(tx, ty, 0.185 * Math.min(w, h), 0, Math.PI * 2);
-        ctx.strokeStyle = isAlly ? 'rgba(56, 189, 248, 0.08)' : 'rgba(244, 63, 94, 0.08)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        ctx.fillStyle = isAlly ? '#0284c7' : '#e11d48';
-        ctx.fillRect(tx - 11, ty - 11, 22, 22);
-        ctx.strokeStyle = '#f8fafc';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(tx - 11, ty - 11, 22, 22);
-
-        const hpPct = Math.max(0, tw.hp / tw.maxHp);
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(tx - 18, ty - 20, 36, 4);
-        ctx.fillStyle = isAlly ? '#38bdf8' : '#fb7185';
-        ctx.fillRect(tx - 18, ty - 20, 36 * hpPct, 4);
-    });
-
-    // Overlord Daemon Neutral Boss
-    if (battle.boss.active && battle.boss.hp > 0) {
-        const bx = battle.boss.x * w, by = battle.boss.y * h;
-        ctx.beginPath();
-        ctx.moveTo(bx, by - 18);
-        ctx.lineTo(bx + 18, by);
-        ctx.lineTo(bx, by + 18);
-        ctx.lineTo(bx - 18, by);
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(168, 85, 247, 0.32)';
-        ctx.fill();
-        ctx.strokeStyle = '#c084fc';
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-
-        const hpPct = Math.max(0, battle.boss.hp / battle.boss.maxHp);
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(bx - 24, by - 27, 48, 5);
-        ctx.fillStyle = '#c084fc';
-        ctx.fillRect(bx - 24, by - 27, 48 * hpPct, 5);
-    }
-
-    // Cyber-Minions
-    battle.minions.forEach(m => {
-        const mx = m.x * w, my = m.y * h;
-        ctx.fillStyle = m.hijacked ? '#22d3ee' : (m.team === 1 ? '#38bdf8' : '#fb7185');
-        ctx.beginPath();
-        ctx.arc(mx, my, 4.2, 0, Math.PI * 2);
-        ctx.fill();
-    });
-
-    // Allies & Enemies (Stealthed units in bushes render semi-transparent or hidden from opposing team)
-    [...battle.allies, ...battle.enemies].forEach(u => {
-        if (u.hp <= 0) return;
-
-        // Hidden from player's radar if enemy is stealthed inside a bush
-        if (u.team === -1 && u.stealthed) return;
-
-        const ux = u.x * w, uy = u.y * h;
-        const isAlly = u.team === 1;
-        const isSelected = isAlly && (battle.selectedAllyIdx === -1 || battle.selectedAllyIdx === u.idx);
-        const isInspected = !isAlly && battle.inspectedEnemyIdx === u.idx;
-
-        ctx.save();
-        if (u.stealthed) {
-            ctx.globalAlpha = 0.42;
+        // --- LOCKER ROOM HQ ---
+        function enterLockerRoomHQ() {
+            state.round += 1;
+            generateMarketPool();
+            document.getElementById('battle-view').classList.add('hidden');
+            document.getElementById('hq-view').classList.remove('hidden');
+            document.getElementById('hq-view').classList.add('flex');
+            document.getElementById('next-round-num').textContent = state.round;
+            updateAllHUD();
+            renderHqTab();
         }
 
-        if (isSelected) {
-            ctx.beginPath();
-            ctx.arc(ux, uy, 16, 0, Math.PI * 2);
-            ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-        }
-        if (isInspected) {
-            ctx.beginPath();
-            ctx.arc(ux, uy, 17, 0, Math.PI * 2);
-            ctx.strokeStyle = '#fbbf24';
-            ctx.lineWidth = 1.8;
-            ctx.setLineDash([4, 3]);
-            ctx.stroke();
-            ctx.setLineDash([]);
-        }
-        if (isAlly && u.aegisShieldTimer > 0) {
-            ctx.beginPath();
-            ctx.arc(ux, uy, 18, 0, Math.PI * 2);
-            ctx.strokeStyle = '#22d3ee';
-            ctx.lineWidth = 2.2;
-            ctx.stroke();
-        }
-        if (isAlly && battle.buffs.towerSpoof > 0) {
-            ctx.beginPath();
-            ctx.arc(ux, uy, 19, 0, Math.PI * 2);
-            ctx.strokeStyle = '#f472b6';
-            ctx.lineWidth = 1.4;
-            ctx.setLineDash([3, 3]);
-            ctx.stroke();
-            ctx.setLineDash([]);
-        }
-
-        ctx.beginPath();
-        ctx.arc(ux, uy, 11, 0, Math.PI * 2);
-        ctx.fillStyle = isAlly ? '#0284c7' : '#be123c';
-        ctx.fill();
-        ctx.strokeStyle = u.stealthed ? '#34d399' : '#f8fafc';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        // Unit Tag
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 9px JetBrains Mono, monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(isAlly ? `${u.idx + 1}` : u.id, ux, uy + 3);
-
-        // Stealthed Status Badge
-        if (u.stealthed) {
-            ctx.fillStyle = '#34d399';
-            ctx.font = 'bold 8px JetBrains Mono, monospace';
-            ctx.fillText('STEALTH', ux, uy + 21);
-        }
-
-        // Health Bar
-        const hpPct = Math.max(0, u.hp / u.maxHp);
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(ux - 14, uy - 19, 28, 4);
-        ctx.fillStyle = isAlly ? '#34d399' : '#fb7185';
-        ctx.fillRect(ux - 14, uy - 19, 28 * hpPct, 4);
-
-        ctx.restore();
-    });
-
-    // Projectiles
-    battle.projectiles.forEach(p => {
-        ctx.strokeStyle = p.color;
-        ctx.lineWidth = p.width || 2;
-        ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-        ctx.beginPath();
-        ctx.moveTo(p.x1 * w, p.y1 * h);
-        ctx.lineTo(p.x2 * w, p.y2 * h);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-    });
-
-    // Particles
-    battle.particles.forEach(pt => {
-        ctx.fillStyle = pt.color;
-        ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
-        ctx.beginPath();
-        ctx.arc(pt.x * w, pt.y * h, pt.size, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-    });
-
-    // Floating Combat Texts
-    battle.floatingTexts.forEach(ft => {
-        ctx.fillStyle = ft.color;
-        ctx.font = 'bold 10px JetBrains Mono, monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(ft.text, ft.x * w, ft.y * h);
-    });
-
-    // Underground Circuit Fog-of-War Overlay
-    if (gameState.difficulty === 'underground') {
-        const fogCanvas = document.createElement('canvas');
-        fogCanvas.width = w;
-        fogCanvas.height = h;
-        const fctx = fogCanvas.getContext('2d');
-        fctx.fillStyle = 'rgba(3, 7, 18, 0.62)';
-        fctx.fillRect(0, 0, w, h);
-        fctx.globalCompositeOperation = 'destination-out';
-
-        battle.allies.forEach(a => {
-            if (a.hp > 0) {
-                const rad = 0.25 * Math.min(w, h);
-                const grad = fctx.createRadialGradient(a.x * w, a.y * h, rad * 0.25, a.x * w, a.y * h, rad);
-                grad.addColorStop(0, 'rgba(0,0,0,1)');
-                grad.addColorStop(1, 'rgba(0,0,0,0)');
-                fctx.fillStyle = grad;
-                fctx.beginPath();
-                fctx.arc(a.x * w, a.y * h, rad, 0, Math.PI * 2);
-                fctx.fill();
-            }
-        });
-        battle.towers.forEach(t => {
-            if (t.team === 1 && t.hp > 0) {
-                const rad = 0.22 * Math.min(w, h);
-                fctx.fillStyle = 'rgba(0,0,0,0.85)';
-                fctx.beginPath();
-                fctx.arc(t.x * w, t.y * h, rad, 0, Math.PI * 2);
-                fctx.fill();
-            }
-        });
-        ctx.drawImage(fogCanvas, 0, 0);
-    }
-}
-
-function spawnParticleBurst(x, y, color, count = 12) {
-    if (!battle) return;
-    for (let i = 0; i < count; i++) {
-        const ang = Math.random() * Math.PI * 2;
-        const spd = 0.03 + Math.random() * 0.09;
-        battle.particles.push({
-            x, y,
-            vx: Math.cos(ang) * spd,
-            vy: Math.sin(ang) * spd,
-            color,
-            size: 1.8 + Math.random() * 2.2,
-            life: 0.35 + Math.random() * 0.25,
-            maxLife: 0.6
-        });
-    }
-}
-
-function spawnFloatingText(x, y, text, color = '#ffffff') {
-    if (!battle) return;
-    battle.floatingTexts.push({ x, y, text, color, life: 0.85 });
-}
-
-// --- UPDATE MATCH DOM ELEMENTS ---
-function updateMatchDOM() {
-    if (!battle) return;
-    document.getElementById('match-clock').textContent = `${Math.max(0, battle.timeLeft).toFixed(1)}s`;
-    document.getElementById('score-ally').textContent = Math.round(battle.scoreAlly);
-    document.getElementById('score-enemy').textContent = Math.round(battle.scoreEnemy);
-
-    const susp = Math.round(battle.suspicion);
-    document.getElementById('suspicion-text').textContent = `${susp}%`;
-    document.getElementById('suspicion-bar').style.width = `${susp}%`;
-
-    const regenPct = battle.hand.length < 3 ? Math.min(100, (battle.cardRegenTimer / battle.cardRegenDuration) * 100) : 100;
-    document.getElementById('card-regen-bar').style.width = `${regenPct}%`;
-
-    document.getElementById('hint-move-cd').textContent = battle.moveCmdCd > 0
-        ? `MOVE COOLDOWN: ${battle.moveCmdCd.toFixed(1)}s`
-        : '[1-4] + L-CLICK: MOVE (READY) • [F]: ULT • [P]: PAUSE';
-    document.getElementById('hint-lock-cd').textContent = battle.lockCmdCd > 0
-        ? `TARGET LOCK CD: ${battle.lockCmdCd.toFixed(1)}s`
-        : '[1-4] + R-CLICK: LOCK ENEMY/TOWER (READY)';
-
-    // Active Buff Pills
-    const buffBar = document.getElementById('active-buffs-bar');
-    const pills = [];
-    if (battle.buffs.overclock > 0) pills.push(`<span class="px-2 py-0.5 rounded bg-cyan-950/90 border border-cyan-400/60 text-[10px] font-mono-tech text-cyan-300">OVERCLOCK ${battle.buffs.overclock.toFixed(1)}s</span>`);
-    if (battle.buffs.empSmoke > 0) pills.push(`<span class="px-2 py-0.5 rounded bg-amber-950/90 border border-amber-400/60 text-[10px] font-mono-tech text-amber-300">EMP SMOKE ${battle.buffs.empSmoke.toFixed(1)}s</span>`);
-    if (battle.buffs.siegeBreaker > 0) pills.push(`<span class="px-2 py-0.5 rounded bg-emerald-950/90 border border-emerald-400/60 text-[10px] font-mono-tech text-emerald-300">SIEGE +50% ${battle.buffs.siegeBreaker.toFixed(1)}s</span>`);
-    if (battle.buffs.towerSpoof > 0) pills.push(`<span class="px-2 py-0.5 rounded bg-pink-950/90 border border-pink-400/60 text-[10px] font-mono-tech text-pink-300">TOWER SPOOF ${battle.buffs.towerSpoof.toFixed(1)}s</span>`);
-    if (battle.buffs.hiveMindSync > 0) pills.push(`<span class="px-2 py-0.5 rounded bg-rose-950/90 border border-rose-400/60 text-[10px] font-mono-tech text-rose-300">HIVE SYNC ${battle.buffs.hiveMindSync.toFixed(1)}s</span>`);
-    if (battle.boss.buffAllyTimer > 0) pills.push(`<span class="px-2 py-0.5 rounded bg-purple-950/90 border border-purple-400/60 text-[10px] font-mono-tech text-purple-300">OVERLORD BUFF ${battle.boss.buffAllyTimer.toFixed(1)}s</span>`);
-    buffBar.innerHTML = pills.join('');
-
-    // Periodic lightweight roster refresh
-    if (Math.floor(battle.timeLeft * 4) !== battle._lastRosterTick) {
-        battle._lastRosterTick = Math.floor(battle.timeLeft * 4);
-        renderAllyRoster();
-    }
-}
-
-// --- ROSTER & HAND UI RENDERERS ---
-function renderAllyRoster() {
-    if (!battle) return;
-    const container = document.getElementById('ally-roster-list');
-    container.innerHTML = battle.allies.map((u, idx) => {
-        const isSel = battle.selectedAllyIdx === idx;
-        const hpPct = Math.max(0, Math.round((u.hp / u.maxHp) * 100));
-        const ultReady = u.hp > 0 && u.ultCharge >= 100;
-        const statusBadge = u.hp <= 0
-            ? `<span class="text-[10px] font-mono-tech text-rose-400 font-bold">RESPAWN ${u.respawnTimer.toFixed(1)}s</span>`
-            : u.stealthed
-            ? `<span class="text-[10px] font-mono-tech text-emerald-400 font-bold">STEALTHED</span>`
-            : `<span class="text-[10px] font-mono-tech text-slate-400">${u.assignedLane} LANE</span>`;
-
-        return `
-            <div data-ally-idx="${idx}" class="ally-card p-2.5 rounded-lg border cursor-pointer transition ${isSel ? 'bg-cyan-950/50 border-cyan-400' : 'bg-slate-950/80 border-slate-800 hover:border-slate-700'}">
-                <div class="flex items-center justify-between mb-1">
-                    <div class="flex items-center gap-1.5">
-                        <span class="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-mono-tech font-bold text-cyan-300">[${idx + 1}]</span>
-                        <span class="text-xs font-extrabold text-white">${u.name}</span>
-                        <span class="text-[10px] text-slate-400">(${u.cls})</span>
+        function renderHqDeckShredderHtml() {
+            return `
+                <div class="mt-4 bg-slate-950/90 border border-slate-800 rounded-xl p-3.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                        <div>
+                            <span class="text-[10px] font-mono-tech uppercase tracking-widest text-amber-400">DECK OPTIMIZER // $2,000 PER TRIM</span>
+                            <h4 class="text-xs sm:text-sm font-extrabold text-white">Strategy Deck Card Shredder (${state.deck.length} Cards Active — Min 3)</h4>
+                        </div>
+                        <span class="text-[10px] font-mono-tech text-slate-400">Tighter decks cycle your best cards faster</span>
                     </div>
-                    ${statusBadge}
+                    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                        ${state.deck.map((cid, idx) => {
+                            const c = ALL_CARD_MAP[cid];
+                            if (!c) return '';
+                            return `
+                                <div class="p-2.5 rounded-lg border flex items-center justify-between gap-2 ${c.isIllegal ? 'illegal-card' : 'bg-slate-900 border-slate-800'}">
+                                    <div class="min-w-0">
+                                        <div class="text-xs font-bold truncate ${c.isIllegal ? 'text-rose-300 font-mono-tech' : 'text-cyan-300'}">${c.name}</div>
+                                        <div class="text-[10px] text-slate-400 truncate">${c.isIllegal ? 'Illegal Exploit' : 'Standard Play'}</div>
+                                    </div>
+                                    ${state.deck.length > 3 ? `
+                                        <button data-shred-idx="${idx}" class="px-2 py-1 rounded bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/50 text-[10px] font-mono-tech font-bold text-rose-200 shrink-0 transition">
+                                            SHRED ($2K)
+                                        </button>
+                                    ` : '<span class="text-[9px] font-mono-tech text-slate-500">MIN 3</span>'}
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
                 </div>
-                <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden mb-1.5">
-                    <div class="h-full ${hpPct > 40 ? 'bg-emerald-400' : 'bg-rose-500'}" style="width: ${hpPct}%"></div>
-                </div>
-                <div class="flex items-center justify-between text-[10px] font-mono-tech">
-                    <span class="text-slate-400">HP ${Math.round(u.hp)}/${u.maxHp}</span>
-                    <button type="button" data-ult-idx="${idx}" class="ult-trigger-btn px-2 py-0.5 rounded font-bold transition ${ultReady ? 'bg-amber-500 text-slate-950 animate-pulse' : 'bg-slate-900 text-slate-500 border border-slate-800'}">
-                        ${ultReady ? `ULT READY [F]` : `ULT ${Math.round(u.ultCharge)}%`}
+            `;
+        }
+
+        function renderHqTab() {
+            document.querySelectorAll('.hq-tab-btn').forEach(btn => {
+                const active = btn.dataset.hqTab === state.hqTab;
+                btn.className = `hq-tab-btn py-2.5 px-3 rounded-lg border font-bold text-xs transition text-left ${
+                    active
+                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                }`;
+            });
+
+            const container = document.getElementById('hq-tab-content');
+
+            if (state.hqTab === 'roster') {
+                container.innerHTML = `
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <div>
+                            <h3 class="text-sm font-bold text-white">Contracted Active Squad (${state.roster.length} / 4 Slots)</h3>
+                            <p class="text-xs text-slate-400">Assign classes, run 1-click Training Drills (+3 Stat / +15% Tiredness), or rest players.</p>
+                        </div>
+                        <button id="btn-rest-all" class="px-3.5 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/50 text-xs font-bold text-emerald-300">
+                            Team Cryo-Spa (-40% Tiredness All) — $3,000
+                        </button>
+                    </div>
+                    <div class="mb-3 bg-cyan-950/30 border border-cyan-500/30 rounded-lg px-3 py-2 text-[11px] font-mono-tech text-cyan-200 flex flex-wrap justify-between gap-2">
+                        <span>DUO SYNERGIES (SAME LANE):</span>
+                        <span>• Vanguard + Sniper = +10% Sniper Range • Striker + Tactician = +10% Duo Move Speed</span>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        ${state.roster.map((p, idx) => {
+                            const st = getEffectiveStats(p, false);
+                            const laneLabel = idx % 2 === 0 ? 'TOP LANE' : 'BOT LANE';
+                            return `
+                                <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between gap-3">
+                                    <div class="flex items-start justify-between">
+                                        <div class="flex items-center gap-2.5">
+                                            <div class="w-9 h-9 rounded-lg bg-slate-900 border border-slate-700 flex items-center justify-center text-cyan-400">
+                                                ${getClassSvg(p.cls, 'w-5 h-5')}
+                                            </div>
+                                            <div>
+                                                <div class="flex items-center gap-2">
+                                                    <span class="font-bold text-sm text-white">${p.name}</span>
+                                                    <span class="text-[9px] font-mono-tech px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300">${laneLabel}</span>
+                                                </div>
+                                                <div class="text-[11px] font-mono-tech text-slate-400">HP: ${st.maxHp} • DMG: ${st.dmg} • TIRED: ${Math.round(p.tiredness)}%</div>
+                                            </div>
+                                        </div>
+                                        ${state.roster.length > 1 ? `<button data-decontract="${idx}" class="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/40 text-[10px] font-mono-tech text-rose-300">DE-CONTRACT</button>` : '<span class="text-[10px] font-mono-tech text-slate-500">MIN 1</span>'}
+                                    </div>
+                                    <div class="grid grid-cols-2 gap-2 text-[11px] font-mono-tech bg-slate-900/70 p-2 rounded-lg">
+                                        <div class="flex items-center justify-between">
+                                            <span>REA: <strong class="text-cyan-300">${p.reaction}</strong> (${st.effReaction})</span>
+                                            <button data-train="${idx}:reaction" class="px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-500/40 text-[9px] font-bold text-cyan-200">+3 ($2.5K)</button>
+                                        </div>
+                                        <div class="flex items-center justify-between">
+                                            <span>SNS: <strong class="text-amber-300">${p.gameSense}</strong> (${st.effSense})</span>
+                                            <button data-train="${idx}:gameSense" class="px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 text-[9px] font-bold text-amber-200">+3 ($2.5K)</button>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <div class="text-[10px] font-mono-tech text-slate-400 mb-1">ASSIGN CLASS ROLE:</div>
+                                        <div class="grid grid-cols-4 gap-1">
+                                            ${Object.keys(CLASSES).map(cKey => `
+                                                <button data-set-class="${idx}:${cKey}" class="py-1 px-1.5 rounded text-[10px] font-bold border transition ${p.cls === cKey ? 'bg-cyan-500 text-slate-950 border-cyan-400' : 'bg-slate-900 text-slate-400 border-slate-800 hover:border-slate-600'}">
+                                                    ${cKey}
+                                                </button>
+                                            `).join('')}
+                                        </div>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                `;
+
+                const restBtn = document.getElementById('btn-rest-all');
+                if (restBtn) {
+                    restBtn.onclick = () => {
+                        if (state.cash < 3000) return showToast('INSUFFICIENT FUNDS', 'Need $3,000 for Team Cryo-Spa.', 'border-rose-500');
+                        state.cash -= 3000;
+                        state.roster.forEach(p => p.tiredness = Math.max(0, p.tiredness - 40));
+                        updateAllHUD();
+                        renderHqTab();
+                        showToast('RECOVERY COMPLETE', 'All contracted players recovered -40% Tiredness.', 'border-emerald-500');
+                    };
+                }
+
+                container.querySelectorAll('[data-train]').forEach(btn => {
+                    btn.onclick = () => {
+                        const [iStr, statKey] = btn.dataset.train.split(':');
+                        const p = state.roster[Number(iStr)];
+                        if (!p) return;
+                        if (state.cash < 2500) return showToast('INSUFFICIENT FUNDS', 'Need $2,500 for Training Drill.', 'border-rose-500');
+                        if (p[statKey] >= 99) return showToast('STAT MAXED', `${p.name} has already reached 99 in that attribute.`, 'border-amber-500');
+                        state.cash -= 2500;
+                        p[statKey] = Math.min(99, p[statKey] + 3);
+                        p.tiredness = Math.min(100, p.tiredness + 15);
+                        AudioEngine.click();
+                        updateAllHUD();
+                        renderHqTab();
+                        showToast('DRILL COMPLETE', `${p.name} gained +3 ${statKey === 'reaction' ? 'Reaction' : 'Game Sense'} (+15% Tiredness).`, 'border-cyan-400');
+                    };
+                });
+
+                container.querySelectorAll('[data-set-class]').forEach(btn => {
+                    btn.onclick = () => {
+                        const [iStr, cls] = btn.dataset.setClass.split(':');
+                        state.roster[Number(iStr)].cls = cls;
+                        renderHqTab();
+                    };
+                });
+
+                container.querySelectorAll('[data-decontract]').forEach(btn => {
+                    btn.onclick = () => {
+                        const idx = Number(btn.dataset.decontract);
+                        if (state.roster.length <= 1) return;
+                        const removed = state.roster.splice(idx, 1)[0];
+                        showToast('CONTRACT TERMINATED', `${removed.name} released from active roster.`, 'border-amber-500');
+                        renderHqTab();
+                    };
+                });
+            }
+
+            else if (state.hqTab === 'market') {
+                const isFull = state.roster.length >= 4;
+                if (state.scoutingRosterIdx >= state.roster.length) state.scoutingRosterIdx = 0;
+                const activeScout = state.scoutingMarketIdx !== null ? state.marketPool[state.scoutingMarketIdx] : null;
+                const compareCurrent = isFull ? state.roster[state.scoutingRosterIdx] : null;
+
+                let comparisonPanelHtml = '';
+                if (isFull && activeScout && compareCurrent) {
+                    const curSt = getEffectiveStats(compareCurrent, false);
+                    const newSt = getEffectiveStats(activeScout, false);
+                    const fee = Math.round(activeScout.salary * 0.55);
+                    const formatDelta = (diff, suffix = '') => {
+                        if (diff > 0) return `<span class="text-emerald-400 font-bold">+${diff}${suffix}</span>`;
+                        if (diff < 0) return `<span class="text-rose-400 font-bold">${diff}${suffix}</span>`;
+                        return `<span class="text-slate-500">0${suffix}</span>`;
+                    };
+
+                    comparisonPanelHtml = `
+                        <div class="mb-4 bg-slate-950 border-2 border-cyan-500/50 rounded-2xl p-4 shadow-xl">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5 mb-3">
+                                <div>
+                                    <span class="text-[10px] font-mono-tech uppercase tracking-widest text-cyan-400">HEAD-TO-HEAD SCOUTING COMPARISON</span>
+                                    <h4 class="text-sm font-extrabold text-white">Select Active Roster Slot to Replace</h4>
+                                </div>
+                                <button id="btn-cancel-scout" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-mono-tech text-slate-300">[CLOSE COMPARISON]</button>
+                            </div>
+
+                            <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 mb-3">
+                                ${state.roster.map((rp, rIdx) => `
+                                    <button data-scout-slot="${rIdx}" class="p-2 rounded-lg border text-left transition ${rIdx === state.scoutingRosterIdx ? 'bg-cyan-500/20 border-cyan-400 text-white' : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-600'}">
+                                        <div class="text-[10px] font-mono-tech text-cyan-300">SLOT [${rIdx + 1}] • ${rp.cls}</div>
+                                        <div class="text-xs font-bold truncate">${rp.name}</div>
+                                    </button>
+                                `).join('')}
+                            </div>
+
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
+                                <div class="bg-slate-900/90 border border-rose-500/30 rounded-xl p-3">
+                                    <div class="flex items-center justify-between mb-2">
+                                        <span class="text-[10px] font-mono-tech px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30">CURRENT PLAYER (OUT)</span>
+                                        <span class="text-xs font-mono-tech text-slate-400">${compareCurrent.cls}</span>
+                                    </div>
+                                    <div class="text-base font-extrabold text-white mb-2">${compareCurrent.name}</div>
+                                    <div class="space-y-1 text-xs font-mono-tech text-slate-300">
+                                        <div class="flex justify-between"><span>REACTION:</span><span>${compareCurrent.reaction}</span></div>
+                                        <div class="flex justify-between"><span>GAME SENSE:</span><span>${compareCurrent.gameSense}</span></div>
+                                        <div class="flex justify-between"><span>MAX HP:</span><span>${curSt.maxHp}</span></div>
+                                        <div class="flex justify-between"><span>WEAPON DMG:</span><span>${curSt.dmg}</span></div>
+                                        <div class="flex justify-between"><span>TIREDNESS:</span><span>${Math.round(compareCurrent.tiredness)}%</span></div>
+                                    </div>
+                                </div>
+
+                                <div class="bg-slate-900/90 border border-emerald-500/40 rounded-xl p-3 flex flex-col justify-between">
+                                    <div>
+                                        <div class="flex items-center justify-between mb-2">
+                                            <span class="text-[10px] font-mono-tech px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">NEW PROSPECT (IN)</span>
+                                            <span class="text-xs font-mono-tech text-cyan-300">${activeScout.cls}</span>
+                                        </div>
+                                        <div class="text-base font-extrabold text-white mb-2">${activeScout.name}</div>
+                                        <div class="space-y-1 text-xs font-mono-tech text-slate-200">
+                                            <div class="flex justify-between"><span>REACTION:</span><span>${activeScout.reaction} (${formatDelta(activeScout.reaction - compareCurrent.reaction)})</span></div>
+                                            <div class="flex justify-between"><span>GAME SENSE:</span><span>${activeScout.gameSense} (${formatDelta(activeScout.gameSense - compareCurrent.gameSense)})</span></div>
+                                            <div class="flex justify-between"><span>MAX HP:</span><span>${newSt.maxHp} (${formatDelta(newSt.maxHp - curSt.maxHp)})</span></div>
+                                            <div class="flex justify-between"><span>WEAPON DMG:</span><span>${newSt.dmg} (${formatDelta(newSt.dmg - curSt.dmg)})</span></div>
+                                            <div class="flex justify-between"><span>TIREDNESS:</span><span class="text-emerald-400">0% (FRESH)</span></div>
+                                        </div>
+                                    </div>
+                                    <button id="btn-confirm-replace" class="mt-3 w-full py-2 px-3 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-extrabold text-xs uppercase tracking-wider shadow-lg transition">
+                                        CONFIRM REPLACEMENT — $${fee.toLocaleString()}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                }
+
+                container.innerHTML = `
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <div>
+                            <h3 class="text-sm font-bold text-white">Simplified Transfer & Scouting Market</h3>
+                            <p class="text-xs text-slate-400">${isFull ? 'Roster is full (4/4). Click SCOUT & REPLACE on any prospect for a side-by-side stat delta breakdown.' : 'Open roster slot available! Sign any prospect with 1 click.'}</p>
+                        </div>
+                        <span class="text-xs font-mono-tech px-2.5 py-1 rounded bg-slate-950 border border-slate-800 text-cyan-300">ROSTER: ${state.roster.length} / 4</span>
+                    </div>
+                    ${comparisonPanelHtml}
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        ${state.marketPool.map((m, idx) => {
+                            const isSelected = state.scoutingMarketIdx === idx;
+                            return `
+                                <div class="bg-slate-950 border ${isSelected ? 'border-cyan-400 ring-1 ring-cyan-400/40' : 'border-slate-800'} rounded-xl p-3.5 flex flex-col justify-between gap-2.5 transition">
+                                    <div class="flex items-center justify-between">
+                                        <div class="flex items-center gap-2">
+                                            <span class="text-cyan-400">${getClassSvg(m.cls, 'w-5 h-5')}</span>
+                                            <div>
+                                                <div class="font-bold text-sm text-white">${m.name}</div>
+                                                <div class="text-[11px] font-mono-tech text-cyan-400">${m.cls} • ${CLASSES[m.cls].role}</div>
+                                            </div>
+                                        </div>
+                                        <div class="text-right font-mono-tech">
+                                            <div class="text-xs font-bold text-emerald-400">$${(isFull ? Math.round(m.salary * 0.55) : m.salary).toLocaleString()}</div>
+                                            <div class="text-[10px] text-slate-500">${isFull ? 'REPLACE FEE' : 'SIGNING FEE'}</div>
+                                        </div>
+                                    </div>
+                                    <div class="grid grid-cols-2 gap-2 text-xs font-mono-tech bg-slate-900 p-2 rounded">
+                                        <div>REACTION: <span class="text-white font-bold">${m.reaction}</span></div>
+                                        <div>GAME SENSE: <span class="text-white font-bold">${m.gameSense}</span></div>
+                                    </div>
+                                    ${!isFull ? `
+                                        <button data-sign="${idx}" class="w-full py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs uppercase tracking-wider transition">
+                                            SIGN PROSPECT ($${m.salary.toLocaleString()})
+                                        </button>
+                                    ` : `
+                                        <button data-open-scout="${idx}" class="w-full py-2 px-3 rounded-lg ${isSelected ? 'bg-cyan-500 text-slate-950 font-extrabold' : 'bg-slate-800 hover:bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 font-bold'} text-xs uppercase tracking-wider transition">
+                                            ${isSelected ? 'COMPARING BELOW...' : 'SCOUT & REPLACE'}
+                                        </button>
+                                    `}
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                `;
+
+                container.querySelectorAll('[data-sign]').forEach(btn => {
+                    btn.onclick = () => {
+                        const idx = Number(btn.dataset.sign);
+                        const prospect = state.marketPool[idx];
+                        if (state.cash < prospect.salary) return showToast('INSUFFICIENT FUNDS', 'Not enough cash for signing fee.', 'border-rose-500');
+                        state.cash -= prospect.salary;
+                        state.roster.push(prospect);
+                        state.marketPool.splice(idx, 1);
+                        state.scoutingMarketIdx = null;
+                        updateAllHUD();
+                        renderHqTab();
+                        showToast('PLAYER SIGNED', `${prospect.name} joined your squad!`, 'border-emerald-500');
+                    };
+                });
+
+                container.querySelectorAll('[data-open-scout]').forEach(btn => {
+                    btn.onclick = () => {
+                        AudioEngine.click();
+                        state.scoutingMarketIdx = Number(btn.dataset.openScout);
+                        renderHqTab();
+                    };
+                });
+
+                const cancelScoutBtn = document.getElementById('btn-cancel-scout');
+                if (cancelScoutBtn) {
+                    cancelScoutBtn.onclick = () => {
+                        state.scoutingMarketIdx = null;
+                        renderHqTab();
+                    };
+                }
+
+                container.querySelectorAll('[data-scout-slot]').forEach(btn => {
+                    btn.onclick = () => {
+                        AudioEngine.click();
+                        state.scoutingRosterIdx = Number(btn.dataset.scoutSlot);
+                        renderHqTab();
+                    };
+                });
+
+                const confirmReplaceBtn = document.getElementById('btn-confirm-replace');
+                if (confirmReplaceBtn && activeScout && compareCurrent) {
+                    confirmReplaceBtn.onclick = () => {
+                        const fee = Math.round(activeScout.salary * 0.55);
+                        if (state.cash < fee) return showToast('INSUFFICIENT FUNDS', `Need $${fee.toLocaleString()} for transfer balance.`, 'border-rose-500');
+                        state.cash -= fee;
+                        const mIdx = state.scoutingMarketIdx;
+                        const rIdx = state.scoutingRosterIdx;
+                        state.roster[rIdx] = activeScout;
+                        state.marketPool[mIdx] = compareCurrent;
+                        state.scoutingMarketIdx = null;
+                        updateAllHUD();
+                        renderHqTab();
+                        showToast('ROSTER UPDATED', `Signed ${activeScout.name} to replace ${compareCurrent.name}!`, 'border-cyan-400');
+                    };
+                }
+            }
+
+            else if (state.hqTab === 'coach') {
+                const legitPassives = MANAGER_PASSIVES.filter(p => !p.isIllegal);
+                container.innerHTML = `
+                    <div class="bg-slate-950/90 border border-cyan-500/30 rounded-xl p-3.5 mb-4 flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-3">
+                            <div class="w-10 h-10 rounded-lg bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300">
+                                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                                    <line x1="7" y1="9" x2="17" y2="15"></line>
+                                    <circle cx="8" cy="15" r="1.5"></circle>
+                                    <path d="M15 9l2 1-1 2"></path>
+                                </svg>
+                            </div>
+                            <div>
+                                <span class="text-[10px] font-mono-tech uppercase tracking-widest text-cyan-400">WAR-ROOM TACTICAL DESK // APPROVED PLAYBOOK</span>
+                                <h3 class="text-sm sm:text-base font-extrabold text-white">Rival Coach Shop — Playbook Sheets & Coaching Clipboard</h3>
+                            </div>
+                        </div>
+                        <span class="text-xs font-mono-tech px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-cyan-300">DECK SIZE: ${state.deck.length} CARDS</span>
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                        <div class="lg:col-span-7">
+                            <div class="flex items-center justify-between mb-2.5">
+                                <h4 class="text-xs font-mono-tech font-bold uppercase tracking-wider text-cyan-300">Annotated Tactical Playbook Sheets</h4>
+                                <span class="text-[10px] font-mono-tech text-slate-400">ZERO HEAT • LEAGUE LEGAL</span>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                ${STANDARD_CARDS.map((c, idx) => `
+                                    <div class="playbook-sheet border border-cyan-500/35 hover:border-cyan-400 rounded-xl p-3 flex flex-col justify-between gap-2.5 shadow-md transition">
+                                        <div>
+                                            <div class="flex items-center justify-between border-b border-cyan-500/20 pb-1.5 mb-1.5">
+                                                <span class="text-[9px] font-mono-tech text-cyan-400/80">PLAYSHEET #0${idx + 1}</span>
+                                                <svg class="w-4 h-4 text-cyan-400/70" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                    <circle cx="6" cy="18" r="2"></circle>
+                                                    <path d="M8 17 Q14 14 18 7"></path>
+                                                    <polyline points="14 7 18 7 18 11"></polyline>
+                                                </svg>
+                                            </div>
+                                            <div class="text-xs font-extrabold text-white">${c.name}</div>
+                                            <p class="text-[11px] text-slate-300 mt-1 leading-snug">${c.desc}</p>
+                                        </div>
+                                        <button data-buy-card="${c.id}" class="w-full py-1.5 px-3 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-xs font-mono-tech font-extrabold text-cyan-200 flex items-center justify-between transition">
+                                            <span>DRAFT TO PLAYBOOK</span>
+                                            <span>+$${c.cost.toLocaleString()}</span>
+                                        </button>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+
+                        <div class="lg:col-span-5">
+                            <div class="bg-[#111827] border-2 border-amber-500/40 rounded-2xl p-4 pt-6 relative shadow-xl mt-2 lg:mt-0">
+                                <div class="absolute -top-3 left-1/2 -translate-x-1/2 w-28 h-5 rounded-md bg-gradient-to-b from-slate-300 to-slate-500 border border-slate-700 shadow flex items-center justify-center">
+                                    <div class="w-12 h-1.5 rounded-full bg-slate-800"></div>
+                                </div>
+                                <div class="text-center border-b border-slate-800 pb-2 mb-3">
+                                    <span class="text-[10px] font-mono-tech uppercase tracking-widest text-amber-400">HEAD COACH CLIPBOARD</span>
+                                    <h4 class="text-sm font-extrabold text-white">Season Manager Passives</h4>
+                                </div>
+                                <div class="space-y-2.5">
+                                    ${legitPassives.map(p => {
+                                        const lvl = state.passives[p.id];
+                                        const cost = p.cost + lvl * 2500;
+                                        return `
+                                            <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-3 flex flex-col gap-2">
+                                                <div class="flex items-center justify-between">
+                                                    <span class="text-xs font-bold text-amber-300">${p.name}</span>
+                                                    <span class="text-[10px] font-mono-tech px-2 py-0.5 rounded bg-amber-500/15 text-amber-200 border border-amber-500/30">RANK ${lvl}/${p.maxLvl}</span>
+                                                </div>
+                                                <p class="text-[11px] text-slate-400 leading-snug">${p.desc}</p>
+                                                ${lvl < p.maxLvl ? `
+                                                    <button data-buy-passive="${p.id}:${cost}" class="w-full py-1.5 px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-xs font-mono-tech font-extrabold text-amber-200 transition">
+                                                        SIGN UPGRADE — $${cost.toLocaleString()}
+                                                    </button>
+                                                ` : '<div class="text-center text-[11px] font-mono-tech text-emerald-400 font-bold py-1">CERTIFICATION MAXED</div>'}
+                                            </div>
+                                        `;
+                                    }).join('')}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    ${renderHqDeckShredderHtml()}
+                `;
+                bindShopButtons(container);
+            }
+
+            else if (state.hqTab === 'shady') {
+                const obf = MANAGER_PASSIVES.find(p => p.id === 'obfuscator');
+                const obfLvl = state.passives.obfuscator;
+                const obfCost = obf.cost + obfLvl * 3500;
+
+                container.innerHTML = `
+                    <div class="bg-[#060911] border-2 border-rose-500/50 rounded-2xl overflow-hidden shadow-2xl">
+                        <div class="bg-slate-950 border-b border-rose-500/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2">
+                                <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+                                <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+                                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                                <span class="ml-2 text-xs font-mono-tech font-bold text-rose-400">ROOT@BLACK-BRIEFCASE:~/EXPLOITS$</span>
+                            </div>
+                            <span class="text-[10px] font-mono-tech text-slate-400">WARNING: SPIKES RIVAL SUSPICION METER</span>
+                        </div>
+
+                        <div class="p-4">
+                            <p class="text-xs text-slate-300 mb-3 font-mono-tech">
+                                > Click any executable payload (<span class="text-rose-400">.EXE / .DLL / .SYS / .BIN / .ROM</span>) inside the open briefcase drive to compile it into your Strategy Deck.
+                            </p>
+
+                            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 mb-4">
+                                ${ILLEGAL_CARDS.map(c => {
+                                    const ext = c.name.split('.')[1] || 'EXE';
+                                    return `
+                                        <div class="illegal-card border rounded-xl p-3 flex flex-col justify-between gap-2.5">
+                                            <div>
+                                                <div class="flex items-start justify-between gap-2 mb-1.5">
+                                                    <div class="flex items-center gap-2">
+                                                        <div class="w-8 h-8 rounded-lg bg-rose-500/20 border border-rose-500/50 flex items-center justify-center text-rose-300 font-mono-tech text-[10px] font-extrabold shrink-0">
+                                                            .${ext}
+                                                        </div>
+                                                        <div class="text-xs font-mono-tech font-extrabold text-rose-200 break-all">${c.name}</div>
+                                                    </div>
+                                                </div>
+                                                <span class="inline-block text-[9px] font-mono-tech px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200 border border-rose-500/50 mb-1.5">${c.riskLabel} (+${c.heat}% HEAT)</span>
+                                                <div class="text-[11px] text-slate-300 leading-snug">${c.desc}</div>
+                                            </div>
+                                            <button data-buy-card="${c.id}" class="w-full py-2 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-mono-tech font-extrabold text-white shadow flex items-center justify-between transition">
+                                                <span>INJECT TO DECK</span>
+                                                <span>$${c.cost.toLocaleString()}</span>
+                                            </button>
+                                        </div>
+                                    `;
+                                }).join('')}
+                            </div>
+
+                            <div class="bg-slate-950/90 border border-rose-500/40 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                    <div class="text-[10px] font-mono-tech text-rose-400 uppercase">BRIEFCASE HARDWARE BAY // STEALTH MODULE</div>
+                                    <div class="text-xs font-bold text-rose-200">${obf.name} <span class="font-mono-tech text-slate-400">(Rank ${obfLvl}/${obf.maxLvl})</span></div>
+                                    <div class="text-[11px] text-slate-400">${obf.desc}</div>
+                                </div>
+                                ${obfLvl < obf.maxLvl ? `
+                                    <button data-buy-passive="obfuscator:${obfCost}" class="px-4 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/60 text-xs font-mono-tech font-extrabold text-rose-200 transition">
+                                        INSTALL MODULE — $${obfCost.toLocaleString()}
+                                    </button>
+                                ` : '<span class="text-xs font-mono-tech text-emerald-400 font-bold">MODULE MAXED</span>'}
+                            </div>
+                        </div>
+                    </div>
+                    ${renderHqDeckShredderHtml()}
+                `;
+                bindShopButtons(container);
+            }
+        }
+
+        function bindShopButtons(container) {
+            container.querySelectorAll('[data-buy-card]').forEach(btn => {
+                btn.onclick = () => {
+                    const card = ALL_CARD_MAP[btn.dataset.buyCard];
+                    if (state.cash < card.cost) return showToast('INSUFFICIENT FUNDS', `Need $${card.cost.toLocaleString()}.`, 'border-rose-500');
+                    state.cash -= card.cost;
+                    state.deck.push(card.id);
+                    updateAllHUD();
+                    renderHqTab();
+                    showToast('ADDED TO DECK', `${card.name} added to your Strategy Deck (${state.deck.length} total).`, card.isIllegal ? 'border-rose-500' : 'border-cyan-400');
+                };
+            });
+
+            container.querySelectorAll('[data-buy-passive]').forEach(btn => {
+                btn.onclick = () => {
+                    const [id, costStr] = btn.dataset.buyPassive.split(':');
+                    const cost = Number(costStr);
+                    if (state.cash < cost) return showToast('INSUFFICIENT FUNDS', `Need $${cost.toLocaleString()}.`, 'border-rose-500');
+                    state.cash -= cost;
+                    state.passives[id] += 1;
+                    updateAllHUD();
+                    renderHqTab();
+                    showToast('UPGRADE INSTALLED', 'Coaching passive upgraded!', 'border-amber-400');
+                };
+            });
+
+            container.querySelectorAll('[data-shred-idx]').forEach(btn => {
+                btn.onclick = () => {
+                    const idx = Number(btn.dataset.shredIdx);
+                    if (state.deck.length <= 3) return showToast('MINIMUM DECK SIZE', 'You must keep at least 3 cards in your deck.', 'border-amber-500');
+                    if (state.cash < 2000) return showToast('INSUFFICIENT FUNDS', 'Need $2,000 to shred a card.', 'border-rose-500');
+                    const removedId = state.deck.splice(idx, 1)[0];
+                    const removedCard = ALL_CARD_MAP[removedId];
+                    state.cash -= 2000;
+                    AudioEngine.click();
+                    updateAllHUD();
+                    renderHqTab();
+                    showToast('CARD SHREDDED', `Removed ${removedCard ? removedCard.name : removedId} from your deck.`, 'border-amber-400');
+                };
+            });
+        }
+
+        // --- COMPLETE 5-SECTION RULE BOOK CONTENT ---
+        const RULE_SECTIONS = [
+            {
+                title: '01. 2-Lane MOBA Battlefield & Cooldown Controls',
+                html: `
+                    <p>Matches run for <strong class="text-amber-300">90.0 seconds</strong> across a 2-Lane MOBA arena (<strong class="text-cyan-300">Top Lane</strong> and <strong class="text-cyan-300">Bottom Lane</strong>) separated by a central jungle wall with bridge crossings.</p>
+                    <ul class="list-disc pl-5 space-y-1.5">
+                        <li><strong class="text-white">Single-Unit Manual Orders ([1–4] Required):</strong> Select a player with <code class="text-cyan-300">[1–4]</code> or click their hull. <strong>Left-Click</strong> moves only that player (<code class="text-amber-300">3.0s Cooldown</code>). <strong>Right-Click</strong> locks only that player onto an enemy, tower, boss, or core (<code class="text-rose-300">5.0s Cooldown</code>).</li>
+                        <li><strong class="text-white">Global Tactical Stances (Whole Squad):</strong> Pressing <code class="text-cyan-300">[Q]</code> Attack, <code class="text-cyan-300">[W]</code> Push, <code class="text-cyan-300">[E]</code> Hold, or <code class="text-cyan-300">[R]</code> Retreat commands <strong>all 4 players on the field</strong> simultaneously with a shared <code class="text-amber-300">2.0s Cooldown</code>.</li>
+                        <li><strong class="text-white">Ultimates & Pause:</strong> Press <code class="text-cyan-300">[F]</code> to trigger a ready Class Ultimate and <code class="text-cyan-300">[P]</code> to pause/unpause.</li>
+                    </ul>
+                `
+            },
+            {
+                title: '02. Squad Classes, Ultimates & Revives',
+                html: `
+                    <p>Each unit builds <strong class="text-amber-300">Ultimate Charge</strong> during combat. When at <code class="text-amber-300">100%</code>, press <code class="text-cyan-300">[F]</code> or click the unit's <strong>ULT READY</strong> button:</p>
+                    <ul class="list-disc pl-5 space-y-1.5">
+                        <li><strong class="text-sky-400">Vanguard (Aegis Firewall):</strong> Frontline tank that projects an energy shield blocking incoming enemy projectiles for <code class="text-white">3.5s</code>.</li>
+                        <li><strong class="text-emerald-400">Striker (Phase Dash):</strong> Agile flanker that teleports toward your target and immediately resets its attack cooldown.</li>
+                        <li><strong class="text-pink-400">Sniper (Railgun Piercer):</strong> Long-range marksman firing a high-velocity railgun beam that pierces cover barriers and hits all enemies in a line.</li>
+                        <li><strong class="text-amber-400">Tactician (Nano-Overdrive):</strong> Support medic whose ultimate triggers a massive AoE burst heal and cleanses stuns and slows.</li>
+                        <li><strong class="text-white">Revive Beacons & Duo Synergies:</strong> Downed units respawn at base after a revive timer. Pairing <em>Vanguard + Sniper</em> in the same lane grants <code class="text-cyan-300">+10% Range</code>; <em>Striker + Tactician</em> grants <code class="text-emerald-300">+10% Move Speed</code>.</li>
+                    </ul>
+                `
+            },
+            {
+                title: '03. Fatigue, Timeouts & Overlord Daemon',
+                html: `
+                    <p>Active play accumulates <strong class="text-amber-300">Tiredness</strong>, reducing effective Reaction and Game Sense stats during a match and across rounds.</p>
+                    <ul class="list-disc pl-5 space-y-1.5">
+                        <li><strong class="text-white">Tactical Timeouts:</strong> You have <code class="text-amber-300">2 Timeout Charges</code> per match. Calling a Timeout freezes the arena and reduces squad Tiredness by <strong class="text-emerald-400">-45%</strong>.</li>
+                        <li><strong class="text-purple-400">Overlord Daemon (60.0s Boss):</strong> At the <code class="text-white">60.0s</code> mark, the Overlord Daemon spawns at the center intersection. Landing the killing blow awards <strong class="text-purple-300">+250 PTS</strong> and a 12-second <strong>Daemon Overdrive</strong> buff (<code class="text-white">+25% DMG</code> & empowered Cyber-Minions).</li>
+                        <li><strong class="text-white">HQ Training & Cryo-Spa:</strong> Between rounds, run Training Drills (<code class="text-white">+3 Stat / +15% Tiredness</code>) or buy a Team Cryo-Spa (<code class="text-emerald-300">-40% Tiredness</code>).</li>
+                    </ul>
+                `
+            },
+            {
+                title: '04. Command Strategy Deck & Tech Lab (Programmer)',
+                html: `
+                    <p>You hold up to <strong class="text-cyan-300">3 Strategy Cards</strong> at once (<code class="text-cyan-300">[Z / X / C]</code> hotkeys). Command cards bypass manual mouse cooldowns to execute coordinated macro plays.</p>
+                    <ul class="list-disc pl-5 space-y-1.5">
+                        <li><strong class="text-white">Legal Shot-Call Commands:</strong> Drafted in the Rival Coach Shop with zero heat—including <em>Med-Run Retreat</em>, <em>All-In Core Rush</em>, <em>Focus The Carry</em>, <em>1-3-1 Split Push</em>, <em>Bridge Rotate</em>, <em>Bait & Kite</em>, and <em>Daemon Contest</em>.</li>
+                        <li><strong class="text-rose-400">Illegal Exploits & Counter-Audit:</strong> Sold by the <strong>Programmer</strong> in Tab 4 of HQ. Spikes <strong class="text-rose-400">Rival Coach Suspicion</strong>. At <code class="text-rose-400">100%</code> Suspicion, you get one 3-second <strong>SCRAMBLE TELEMETRY</strong> defense event per match to evade an instant forfeit!</li>
+                    </ul>
+                `
+            },
+            {
+                title: '05. Calling BS!, Siege Towers & Core Breach',
+                html: `
+                    <p>In every match, 1–2 enemy players run illegal cheats. Click <code class="text-rose-300">E1–E4</code> on the right panel to audit waveforms and visual clues:</p>
+                    <ul class="list-disc pl-5 space-y-1.5">
+                        <li><strong class="text-white">Destructible Siege Towers & Core Nexus:</strong> Each lane has Allied and Rival Siege Towers (<strong class="text-emerald-400">+320 PTS</strong> on kill). Destroying either Rival Tower exposes the <strong class="text-rose-400">Rival Main Core</strong>—demolishing it wins the match instantly!</li>
+                        <li><strong class="text-white">Visual & Waveform Cheat Clues:</strong> Watch for <strong>Aimbot</strong> (600+ APM & snappy target laser lines), <strong>2.4x Damage Injection</strong> (Packet errors), <strong>Wallhack</strong> (shots passing straight through intact barriers), and <strong>Illegal HP Regen</strong> (floating green <code class="text-emerald-400">+</code> particles).</li>
+                    </ul>
+                `
+            }
+        ];
+
+        function openRuleBook(tabIdx = 0) {
+            state.ruleTab = tabIdx;
+            if (state.inBattle) state.paused = true;
+            renderRuleTab();
+            document.getElementById('rules-modal').classList.remove('hidden');
+        }
+
+        function renderRuleTab() {
+            document.querySelectorAll('.rule-tab-btn').forEach((btn, i) => {
+                btn.className = `rule-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    i === state.ruleTab ? 'bg-cyan-500 text-slate-950' : 'bg-slate-900 text-slate-400 hover:text-white'
+                }`;
+            });
+            const sec = RULE_SECTIONS[state.ruleTab] || RULE_SECTIONS[0];
+            document.getElementById('rule-tab-body').innerHTML = `
+                <h4 class="text-base font-extrabold text-white">${sec.title}</h4>
+                ${sec.html}
+            `;
+        }
+
+        // --- HUD & UI RENDERERS ---
+        function updateAllHUD() {
+            document.getElementById('hud-round').textContent = `${state.round} / ${state.maxRounds}`;
+            document.getElementById('hud-cash').textContent = `$${state.cash.toLocaleString()}`;
+            document.getElementById('hud-morale').textContent = `${state.morale}%`;
+
+            const preset = DIFFICULTIES[state.difficulty] || DIFFICULTIES.pro;
+            const livesEl = document.getElementById('hud-lives');
+            livesEl.innerHTML = Array.from({ length: preset.lives }).map((_, i) => `
+                <svg class="w-4 h-4 ${i < state.lives ? 'text-rose-500 fill-rose-500' : 'text-slate-700'}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+                </svg>
+            `).join('');
+
+            if (!state.inBattle) return;
+
+            document.getElementById('score-ally').textContent = Math.round(state.scoreAlly);
+            document.getElementById('score-enemy').textContent = Math.round(state.scoreEnemy);
+            document.getElementById('match-clock').textContent = `${state.matchTime.toFixed(1)}s`;
+            document.getElementById('timeout-charges').textContent = `${state.timeoutCharges} LEFT`;
+
+            const pauseBtn = document.getElementById('btn-pause-match');
+            if (pauseBtn) {
+                pauseBtn.textContent = state.paused ? 'RESUME [P]' : 'PAUSE [P]';
+                pauseBtn.className = `px-2.5 py-1.5 rounded-lg border text-[10px] font-bold transition ${
+                    state.paused
+                        ? 'bg-amber-500 text-slate-950 border-amber-400'
+                        : 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-cyan-300'
+                }`;
+            }
+
+            const susp = Math.round(state.suspicion);
+            document.getElementById('suspicion-text').textContent = `${susp}%`;
+            document.getElementById('suspicion-bar').style.width = `${susp}%`;
+
+            const regenPct = state.hand.length >= 3 ? 100 : Math.min(100, (state.handRegenTimer / getCardRegenDuration()) * 100);
+            document.getElementById('card-regen-bar').style.width = `${regenPct}%`;
+            const deckCountEl = document.getElementById('deck-pile-count');
+            if (deckCountEl) deckCountEl.textContent = state.deck.length;
+
+            const buffBar = document.getElementById('active-buffs-bar');
+            if (buffBar) {
+                const buffDefs = [
+                    { src: state.buffs, key: 'daemonOverdrive', label: 'DAEMON OVERDRIVE', cls: 'bg-purple-950/90 border-purple-400 text-purple-200' },
+                    { src: state.directives, key: 'coreRush', label: 'ALL-IN RUSH', cls: 'bg-cyan-950/90 border-cyan-400 text-cyan-200' },
+                    { src: state.directives, key: 'splitPush', label: '1-3-1 SPLIT', cls: 'bg-amber-950/90 border-amber-400 text-amber-200' },
+                    { src: state.directives, key: 'baitKite', label: 'BAIT & KITE', cls: 'bg-indigo-950/90 border-indigo-400 text-indigo-200' },
+                    { src: state.directives, key: 'daemonContest', label: 'DAEMON RALLY', cls: 'bg-purple-950/90 border-purple-400 text-purple-200' },
+                    { src: state.buffs, key: 'illAim', label: 'KERNEL_AIM', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' },
+                    { src: state.buffs, key: 'illGhost', label: 'GHOST_SPOOF', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' },
+                    { src: state.buffs, key: 'illStim', label: 'STIM_INJECT', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' }
+                ];
+                buffBar.innerHTML = buffDefs
+                    .filter(b => b.src[b.key] > 0)
+                    .map(b => `<span class="px-2 py-0.5 rounded border text-[10px] font-mono-tech font-bold ${b.cls}">${b.label} ${b.src[b.key].toFixed(1)}s</span>`)
+                    .join('');
+            }
+
+            const selStatus = document.getElementById('selection-status');
+            const floatPill = document.getElementById('floating-all-pill');
+            if (state.selectedAllyIdx === -1) {
+                selStatus.textContent = `ENTIRE SQUAD (${state.allies.length}/${state.allies.length})`;
+                floatPill.classList.add('hidden');
+            } else {
+                const u = state.allies[state.selectedAllyIdx];
+                selStatus.textContent = `ISOLATED: [${state.selectedAllyIdx + 1}] ${u ? u.name : ''}`;
+                document.getElementById('isolated-unit-label').textContent = `CONTROLLING: [${state.selectedAllyIdx + 1}] ${u ? u.name : ''}`;
+                floatPill.classList.remove('hidden');
+            }
+
+            renderAllyRosterHUD();
+            renderEnemyInspectionHUD();
+            updateStanceButtonsHUD();
+        }
+
+        function renderAllyRosterHUD() {
+            const list = document.getElementById('ally-roster-list');
+            list.innerHTML = state.allies.map((u, idx) => {
+                const isSelected = state.selectedAllyIdx === idx;
+                const hpPct = Math.max(0, (u.hp / u.maxHp) * 100);
+                const ultPct = Math.min(100, Math.round(u.ultCharge || 0));
+                const ultReady = ultPct >= 100 && u.hp > 0;
+                const tired = Math.round(u.profile.tiredness);
+                const spdDisplay = Math.round(u.moveSpeed * 1000);
+                let focusTag = '';
+                if (u.focusEnemyIdx !== null && state.enemies[u.focusEnemyIdx]) {
+                    focusTag = `LOCK: ${state.enemies[u.focusEnemyIdx].code}`;
+                } else if (u.focusTowerId) {
+                    const tw = [...state.towers, ...state.cores, ...(state.daemonBoss ? [state.daemonBoss] : [])].find(t => t.id === u.focusTowerId);
+                    if (tw && tw.hp > 0) focusTag = `SIEGE: ${tw.lane || 'TARGET'}`;
+                }
+
+                return `
+                    <div data-select-ally="${idx}" class="p-2.5 rounded-xl border cursor-pointer transition ${
+                        isSelected
+                            ? 'bg-cyan-500/15 border-cyan-400 shadow-md'
+                            : 'bg-slate-950/90 border-slate-800 hover:border-slate-600'
+                    }">
+                        <div class="flex items-center justify-between mb-1">
+                            <div class="flex items-center gap-1.5">
+                                <span class="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-mono-tech font-bold text-cyan-300">[${idx + 1}]</span>
+                                <span class="text-cyan-400">${getClassSvg(u.cls, 'w-3.5 h-3.5')}</span>
+                                <span class="text-xs font-bold text-white truncate max-w-[95px]">${u.name}</span>
+                            </div>
+                            <span class="text-[9px] font-mono-tech px-1.5 py-0.5 rounded ${focusTag ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40' : 'bg-slate-900 text-slate-300'}">${focusTag || u.stance}</span>
+                        </div>
+
+                        ${u.hp > 0 ? `
+                            <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden mb-1">
+                                <div class="h-full bg-emerald-400 transition-all duration-150" style="width: ${hpPct}%"></div>
+                            </div>
+                            <div class="flex justify-between text-[10px] font-mono-tech text-slate-400">
+                                <span>HP ${Math.round(u.hp)}/${u.maxHp}</span>
+                                <span class="${tired > 60 ? 'text-rose-400' : 'text-amber-300'}">TIRED ${tired}%</span>
+                            </div>
+                            <div class="flex justify-between items-center text-[9px] font-mono-tech text-slate-500 mt-0.5">
+                                <span>${u.assignedLane} • SPD ${spdDisplay}</span>
+                                ${ultReady ? `
+                                    <button type="button" data-trigger-ult="${idx}" class="px-1.5 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-[9px] animate-pulse">
+                                        ULT [F]: ${CLASSES[u.cls].ultName.toUpperCase()}
+                                    </button>
+                                ` : `<span class="text-amber-400/80">ULT ${ultPct}%</span>`}
+                            </div>
+                            ${u.synergyLabel ? `<div class="text-[9px] font-mono-tech text-cyan-300 mt-0.5">${u.synergyLabel}</div>` : ''}
+                        ` : `
+                            <div class="bg-rose-950/50 border border-rose-500/40 rounded px-2 py-1 text-center font-mono-tech text-[11px] font-bold text-rose-300">
+                                REVIVING IN ${u.respawnTimer.toFixed(1)}s
+                            </div>
+                        `}
+                    </div>
+                `;
+            }).join('');
+
+            list.querySelectorAll('[data-select-ally]').forEach(el => {
+                el.onclick = () => {
+                    AudioEngine.click();
+                    const idx = Number(el.dataset.selectAlly);
+                    state.selectedAllyIdx = state.selectedAllyIdx === idx ? -1 : idx;
+                    updateAllHUD();
+                };
+            });
+
+            list.querySelectorAll('[data-trigger-ult]').forEach(btn => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    triggerUnitUltimate(Number(btn.dataset.triggerUlt));
+                };
+            });
+        }
+
+        function renderEnemyInspectionHUD() {
+            const grid = document.getElementById('enemy-roster-grid');
+            grid.innerHTML = state.enemies.map((e, idx) => {
+                const active = state.inspectedEnemyIdx === idx;
+                return `
+                    <button data-inspect-enemy="${idx}" class="p-2 rounded-lg border text-left transition ${
+                        active ? 'bg-rose-500/20 border-rose-500 text-white' : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }">
+                        <div class="flex items-center justify-between text-xs font-mono-tech font-bold">
+                            <span>${e.code}</span>
+                            <span class="text-[10px]">${e.hp > 0 ? Math.round(e.hp) + ' HP' : 'DOWN'}</span>
+                        </div>
+                        <div class="text-[10px] text-slate-400 truncate">${e.cls} • ${e.assignedLane}</div>
                     </button>
-                </div>
-            </div>
-        `;
-    }).join('');
+                `;
+            }).join('');
 
-    container.querySelectorAll('.ally-card').forEach(card => {
-        card.addEventListener('click', (e) => {
-            if (e.target.closest('.ult-trigger-btn')) return;
-            const idx = parseInt(card.getAttribute('data-ally-idx'), 10);
-            battle.selectedAllyIdx = (battle.selectedAllyIdx === idx) ? -1 : idx;
-            updateSelectionUI();
-            renderAllyRoster();
-        });
-    });
-
-    container.querySelectorAll('.ult-trigger-btn').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const idx = parseInt(btn.getAttribute('data-ult-idx'), 10);
-            triggerUnitUltimate(idx);
-        });
-    });
-}
-
-function renderEnemyRoster() {
-    if (!battle) return;
-    const grid = document.getElementById('enemy-roster-grid');
-    grid.innerHTML = battle.enemies.map((e, idx) => {
-        const isInsp = battle.inspectedEnemyIdx === idx;
-        return `
-            <button data-enemy-idx="${idx}" class="enemy-inspect-btn p-2 rounded-lg border text-left transition ${isInsp ? 'bg-amber-500/15 border-amber-400 text-amber-200' : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'}">
-                <div class="flex items-center justify-between text-[11px] font-mono-tech font-bold">
-                    <span>${e.id} (${e.cls.slice(0, 3).toUpperCase()})</span>
-                    <span class="text-[9px] text-slate-400">${e.assignedLane}</span>
-                </div>
-            </button>
-        `;
-    }).join('');
-
-    grid.querySelectorAll('.enemy-inspect-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            battle.inspectedEnemyIdx = parseInt(btn.getAttribute('data-enemy-idx'), 10);
-            renderEnemyRoster();
-        });
-    });
-}
-
-function renderStrategyHand() {
-    if (!battle) return;
-    const grid = document.getElementById('strategy-hand-grid');
-    document.getElementById('hand-count').textContent = `${battle.hand.length} / 3`;
-    document.getElementById('deck-pile-count').textContent = `${battle.drawPile.length}`;
-
-    grid.innerHTML = battle.hand.map((cardId, idx) => {
-        const card = ALL_CARDS_BY_ID[cardId];
-        if (!card) return '';
-        return `
-            <button data-hand-idx="${idx}" class="play-card-btn p-2.5 rounded-xl text-left transition hover:-translate-y-0.5 ${card.isIllegal ? 'illegal-card' : 'standard-card'}">
-                <div class="flex items-center justify-between mb-1">
-                    <span class="text-xs font-extrabold ${card.isIllegal ? 'text-rose-300' : 'text-cyan-300'}">${card.name}</span>
-                    ${card.isIllegal ? `<span class="text-[9px] font-mono-tech px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200">+${card.heatGain}% HEAT</span>` : `<span class="text-[9px] font-mono-tech text-slate-400">CMD</span>`}
-                </div>
-                <p class="text-[11px] text-slate-300 leading-snug">${card.desc}</p>
-            </button>
-        `;
-    }).join('');
-
-    grid.querySelectorAll('.play-card-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const idx = parseInt(btn.getAttribute('data-hand-idx'), 10);
-            playStrategyCard(idx);
-        });
-    });
-}
-
-function playStrategyCard(handIdx) {
-    if (!battle || battle.paused || battle.manualPaused || battle.counterAudit.active) return;
-    const cardId = battle.hand[handIdx];
-    const card = ALL_CARDS_BY_ID[cardId];
-    if (!card) return;
-
-    AudioEngine.card();
-    card.play(battle);
-
-    if (card.isIllegal) {
-        const heatMult = (DIFFICULTIES[gameState.difficulty] || DIFFICULTIES.pro).heatMult;
-        battle.suspicion = Math.min(100, battle.suspicion + Math.round(card.heatGain * heatMult));
-        if (battle.suspicion >= 80 && battle.suspicion < 100) {
-            AudioEngine.heartbeat();
+            grid.querySelectorAll('button').forEach(btn => {
+                btn.onclick = () => {
+                    AudioEngine.click();
+                    state.inspectedEnemyIdx = Number(btn.dataset.inspectEnemy);
+                    renderEnemyInspectionHUD();
+                };
+            });
         }
-        if (battle.suspicion >= 100) {
-            triggerCounterAuditQTE();
+
+        function updateStanceButtonsHUD() {
+            const targetUnit = state.allies[0];
+            const activeStance = targetUnit ? targetUnit.stance : 'ATTACK';
+            const onCd = state.stanceOrderCd > 0;
+            const cdLabel = document.getElementById('stance-cd-label');
+            if (cdLabel) {
+                cdLabel.textContent = onCd ? `CD: ${state.stanceOrderCd.toFixed(1)}s` : '[Q / W / E / R]';
+                cdLabel.className = onCd ? 'text-amber-400 font-bold' : '';
+            }
+
+            document.querySelectorAll('.stance-btn').forEach(btn => {
+                const isAct = btn.dataset.stance === activeStance;
+                const hkMap = { ATTACK: 'Q', PUSH: 'W', HOLD: 'E', RETREAT: 'R' };
+                const hk = hkMap[btn.dataset.stance] || '';
+                const rightTag = onCd ? `${state.stanceOrderCd.toFixed(1)}s` : `[${hk}]`;
+                btn.innerHTML = `<span>${btn.dataset.stance}</span><span class="text-[10px] ${onCd ? 'text-amber-300 font-bold' : 'opacity-75'}">${rightTag}</span>`;
+                btn.className = `stance-btn px-2 py-1.5 rounded border text-xs font-bold font-mono-tech flex items-center justify-between transition ${
+                    onCd
+                        ? 'bg-slate-950 border-slate-800 text-slate-500 cursor-not-allowed opacity-75'
+                        : isAct
+                            ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
+                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                }`;
+            });
+
+            const hintMove = document.getElementById('hint-move-cd');
+            const hintLock = document.getElementById('hint-lock-cd');
+            if (hintMove) {
+                if (state.moveOrderCd > 0) {
+                    hintMove.textContent = `MOVE CD: ${state.moveOrderCd.toFixed(1)}s • [F]: ULT • [P]: PAUSE`;
+                    hintMove.className = 'bg-amber-950/90 px-2 py-0.5 rounded border border-amber-500/60 text-amber-300 font-bold';
+                } else {
+                    hintMove.textContent = '[1-4] + L-CLICK: MOVE (3.0s CD) • [F]: ULT • [P]: PAUSE';
+                    hintMove.className = 'bg-slate-950/80 px-2 py-0.5 rounded border border-slate-800';
+                }
+            }
+            if (hintLock) {
+                if (state.targetOrderCd > 0) {
+                    hintLock.textContent = `TARGET LOCK CD: ${state.targetOrderCd.toFixed(1)}s`;
+                    hintLock.className = 'bg-rose-950/90 px-2 py-0.5 rounded border border-rose-500/60 text-rose-300 font-bold';
+                } else {
+                    hintLock.textContent = '[1-4] + R-CLICK: LOCK (5.0s CD)';
+                    hintLock.className = 'bg-slate-950/80 px-2 py-0.5 rounded border border-slate-800';
+                }
+            }
         }
-    }
 
-    battle.hand.splice(handIdx, 1);
-    battle.drawPile.push(cardId);
-    renderStrategyHand();
-    updateMatchDOM();
-}
+        function renderStrategyHand() {
+            const handCountEl = document.getElementById('hand-count');
+            const grid = document.getElementById('strategy-hand-grid');
+            if (!handCountEl || !grid) return;
 
-function drawNextCard() {
-    if (!battle || battle.hand.length >= 3 || battle.drawPile.length === 0) return;
-    const nextId = battle.drawPile.shift();
-    battle.hand.push(nextId);
-    renderStrategyHand();
-}
+            handCountEl.textContent = `${state.hand.length} / 3`;
+            const hotkeys = ['Z', 'X', 'C'];
 
-function updateSelectionUI() {
-    if (!battle) return;
-    const pill = document.getElementById('floating-all-pill');
-    const status = document.getElementById('selection-status');
-    if (battle.selectedAllyIdx === -1) {
-        pill.classList.add('hidden');
-        status.textContent = 'ENTIRE SQUAD (4/4)';
-    } else {
-        const u = battle.allies[battle.selectedAllyIdx];
-        pill.classList.remove('hidden');
-        document.getElementById('isolated-unit-label').textContent = `CONTROLLING: ${u.name}`;
-        status.textContent = `UNIT ${battle.selectedAllyIdx + 1}: ${u.name}`;
-    }
-}
+            if (state.hand.length === 0) {
+                grid.innerHTML = `<div class="col-span-3 py-5 text-center text-xs font-mono-tech text-slate-500 border border-dashed border-slate-800 rounded-lg">REGENERATING STRATEGY CARDS...</div>`;
+                return;
+            }
 
-function setStance(newStance) {
-    if (!battle || battle.stanceCd > 0) return;
-    battle.stance = newStance;
-    battle.stanceCd = 1.5;
-    AudioEngine.click();
-    updateStanceButtons();
-    logBattle(`[STANCE] Squad switched to ${newStance} formation.`, 'text-cyan-300');
-}
+            grid.innerHTML = state.hand.map((cardId, idx) => {
+                const c = ALL_CARD_MAP[cardId];
+                if (!c) return '';
+                const hk = hotkeys[idx] || '';
+                return `
+                    <button type="button" data-play-card="${idx}" class="p-2.5 rounded-xl border text-left transition flex flex-col justify-between cursor-pointer ${
+                        c.isIllegal
+                            ? 'illegal-card text-rose-100'
+                            : 'bg-slate-950 hover:bg-slate-800/90 border-slate-700 hover:border-cyan-400 text-slate-200'
+                    }">
+                        <div class="flex items-center justify-between gap-1 mb-1">
+                            <span class="text-xs font-extrabold ${c.isIllegal ? 'text-rose-300 font-mono-tech' : 'text-cyan-300'}">${c.name}</span>
+                            <div class="flex items-center gap-1 shrink-0">
+                                ${c.isIllegal ? `<span class="text-[9px] font-mono-tech px-1 rounded bg-rose-500/30 text-rose-200">+${c.heat}% HEAT</span>` : ''}
+                                <span class="text-[9px] font-mono-tech px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700">[${hk}]</span>
+                            </div>
+                        </div>
+                        <p class="text-[11px] text-slate-300 leading-snug mb-1.5">${c.desc}</p>
+                        <div class="text-[10px] font-mono-tech font-bold uppercase ${c.isIllegal ? 'text-rose-400' : 'text-cyan-400'}">CLICK OR [${hk}] TO DEPLOY</div>
+                    </button>
+                `;
+            }).join('');
 
-function updateStanceButtons() {
-    if (!battle) return;
-    document.querySelectorAll('.stance-btn').forEach(btn => {
-        const st = btn.getAttribute('data-stance');
-        if (st === battle.stance) {
-            btn.className = 'stance-btn px-2 py-1.5 rounded border text-xs font-bold font-mono-tech flex items-center justify-between transition bg-cyan-500/20 border-cyan-400 text-cyan-200';
-        } else {
-            btn.className = 'stance-btn px-2 py-1.5 rounded border text-xs font-bold font-mono-tech flex items-center justify-between transition bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700';
+            grid.querySelectorAll('button').forEach(btn => {
+                btn.onclick = () => playStrategyCard(Number(btn.dataset.playCard));
+            });
         }
-    });
-}
 
-// --- CANVAS MOUSE CLICK COMMANDS (MOVE & TARGET LOCK) ---
-function setupCanvasControls() {
-    const canvas = document.getElementById('arena-canvas');
-    canvas.addEventListener('click', (e) => {
-        if (!battle || battle.paused || battle.manualPaused || battle.counterAudit.active) return;
-        const rect = canvas.getBoundingClientRect();
-        const nx = (e.clientX - rect.left) / rect.width;
-        const ny = (e.clientY - rect.top) / rect.height;
-
-        if (battle.moveCmdCd > 0) {
-            showToast(`Move order cooling down (${battle.moveCmdCd.toFixed(1)}s)`, 'amber');
-            return;
-        }
-        battle.moveCmdCd = 3.0;
-        AudioEngine.click();
-
-        const units = battle.selectedAllyIdx === -1 ? battle.allies : [battle.allies[battle.selectedAllyIdx]];
-        units.forEach((u, i) => {
-            if (u && u.hp > 0) {
-                u.targetX = nx + (units.length > 1 ? ((i % 2) - 0.5) * 0.04 : 0);
-                u.targetY = ny + (units.length > 1 ? (Math.floor(i / 2) - 0.5) * 0.04 : 0);
+        function setSquadStance(stance) {
+            if (!state.inBattle || state.paused || state.timeoutActive || state.counterAuditActive) return;
+            if (state.stanceOrderCd > 0) {
+                showToast('STANCE COOLDOWN', `Tactical Stances recharging (${state.stanceOrderCd.toFixed(1)}s).`, 'border-amber-500');
+                return;
+            }
+            AudioEngine.click();
+            state.stanceOrderCd = 2.0;
+            state.directives = { coreRush: 0, splitPush: 0, baitKite: 0, daemonContest: 0 };
+            state.allies.forEach(u => {
+                u.stance = stance;
+                u.targetX = null;
+                u.targetY = null;
                 u.focusEnemyIdx = null;
                 u.focusTowerId = null;
-                u.holdFire = false;
-                u.ambushMode = false;
-            }
-        });
-        spawnParticleBurst(nx, ny, '#38bdf8', 8);
-    });
-
-    canvas.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        if (!battle || battle.paused || battle.manualPaused || battle.counterAudit.active) return;
-        if (battle.lockCmdCd > 0) {
-            showToast(`Target lock cooling down (${battle.lockCmdCd.toFixed(1)}s)`, 'amber');
-            return;
+            });
+            addBattleLog('STANCE', `All squad units ordered to ${stance} (2.0s stance cooldown).`, 'text-cyan-300');
+            updateAllHUD();
         }
-        const rect = canvas.getBoundingClientRect();
-        const nx = (e.clientX - rect.left) / rect.width;
-        const ny = (e.clientY - rect.top) / rect.height;
 
-        // Check visible enemy unit near cursor
-        let lockedEnemy = null;
-        battle.enemies.forEach(en => {
-            if (en.hp > 0 && isUnitVisibleToTeam(en, 1, battle) && Math.hypot(en.x - nx, en.y - ny) < 0.06) {
-                lockedEnemy = en;
+        // --- 2-LANE MOBA CANVAS RENDERING ---
+        function drawArenaCanvas() {
+            const canvas = document.getElementById('arena-canvas');
+            if (!canvas) return;
+            const rect = canvas.getBoundingClientRect();
+            if (canvas.width !== Math.floor(rect.width) || canvas.height !== Math.floor(rect.height)) {
+                canvas.width = Math.floor(rect.width);
+                canvas.height = Math.floor(rect.height);
             }
-        });
+            const ctx = canvas.getContext('2d');
+            const W = canvas.width;
+            const H = canvas.height;
+            if (W === 0 || H === 0 || !state.currentMap) return;
 
-        // Check enemy tower near cursor
-        let lockedTower = null;
-        if (!lockedEnemy) {
-            battle.towers.forEach(tw => {
-                if (tw.hp > 0 && tw.team === -1 && Math.hypot(tw.x - nx, tw.y - ny) < 0.06) {
-                    lockedTower = tw;
+            ctx.fillStyle = state.currentMap.bgTint;
+            ctx.fillRect(0, 0, W, H);
+
+            ctx.strokeStyle = state.currentMap.gridColor;
+            ctx.lineWidth = 1;
+            const step = 34;
+            for (let x = 0; x < W; x += step) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+            }
+            for (let y = 0; y < H; y += step) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+            }
+
+            // Highlight Top & Bottom MOBA Lane Corridors
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+            ctx.fillRect(W * 0.04, H * 0.08, W * 0.92, H * 0.30);
+            ctx.fillRect(W * 0.04, H * 0.62, W * 0.92, H * 0.30);
+
+            ctx.save();
+            ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+            ctx.font = '800 13px "JetBrains Mono"';
+            ctx.textAlign = 'center';
+            ctx.fillText('TOP LANE', W * 0.50, H * 0.12);
+            ctx.fillText('BOTTOM LANE', W * 0.50, H * 0.90);
+            ctx.restore();
+
+            // Central Jungle Divider Walls & Bridge Crossings
+            state.jungleBlocks.forEach(jb => {
+                const jx = jb.x * W, jy = jb.y * H, jw = jb.w * W, jh = jb.h * H;
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(jx, jy, jw, jh);
+                ctx.strokeStyle = '#334155';
+                ctx.lineWidth = 1.8;
+                ctx.strokeRect(jx, jy, jw, jh);
+
+                ctx.strokeStyle = 'rgba(51, 65, 85, 0.45)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(jx, jy); ctx.lineTo(jx + jw, jy + jh);
+                ctx.moveTo(jx + jw, jy); ctx.lineTo(jx, jy + jh);
+                ctx.stroke();
+            });
+
+            state.bridges.forEach(bx => {
+                ctx.fillStyle = 'rgba(6, 182, 212, 0.22)';
+                ctx.font = '700 8px "JetBrains Mono"';
+                ctx.textAlign = 'center';
+                ctx.fillText('BRIDGE', bx * W, H * 0.44);
+            });
+
+            // Spawn Bases
+            ctx.fillStyle = 'rgba(6, 182, 212, 0.08)';
+            ctx.fillRect(W * 0.03, H * 0.10, W * 0.08, H * 0.80);
+            ctx.strokeStyle = 'rgba(6, 182, 212, 0.35)';
+            ctx.strokeRect(W * 0.03, H * 0.10, W * 0.08, H * 0.80);
+
+            ctx.fillStyle = 'rgba(244, 63, 94, 0.08)';
+            ctx.fillRect(W * 0.89, H * 0.10, W * 0.08, H * 0.80);
+            ctx.strokeStyle = 'rgba(244, 63, 94, 0.35)';
+            ctx.strokeRect(W * 0.89, H * 0.10, W * 0.08, H * 0.80);
+
+            // Render Main Core Nexuses
+            state.cores.forEach(core => {
+                if (core.hp <= 0) return;
+                const cx = core.x * W, cy = core.y * H;
+                const isAllyCore = core.team === 1;
+                const exposed = isCoreExposed(core.team);
+
+                ctx.save();
+                ctx.fillStyle = isAllyCore ? '#083344' : '#4c0519';
+                ctx.strokeStyle = exposed ? (isAllyCore ? '#22d3ee' : '#fb7185') : '#475569';
+                ctx.lineWidth = exposed ? 2.6 : 1.5;
+                ctx.beginPath();
+                ctx.moveTo(cx, cy - 20);
+                ctx.lineTo(cx + 20, cy);
+                ctx.lineTo(cx, cy + 20);
+                ctx.lineTo(cx - 20, cy);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+
+                ctx.fillStyle = exposed ? (isAllyCore ? '#67e8f9' : '#fda4af') : '#64748b';
+                ctx.beginPath();
+                ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+                ctx.fill();
+
+                const barW = 42;
+                const hpPct = Math.max(0, core.hp / core.maxHp);
+                ctx.fillStyle = '#090d16';
+                ctx.fillRect(cx - barW / 2, cy - 29, barW, 4);
+                ctx.fillStyle = exposed ? (isAllyCore ? '#22d3ee' : '#fb7185') : '#64748b';
+                ctx.fillRect(cx - barW / 2, cy - 29, barW * hpPct, 4);
+
+                ctx.fillStyle = exposed ? '#f8fafc' : '#94a3b8';
+                ctx.font = '800 7.5px "JetBrains Mono"';
+                ctx.textAlign = 'center';
+                ctx.fillText(exposed ? `${core.code}` : 'SHIELDED', cx, cy - 33);
+                ctx.restore();
+            });
+
+            // Render Neutral Jungle Boss (Overlord Daemon)
+            if (state.daemonBoss && state.daemonBoss.hp > 0) {
+                const boss = state.daemonBoss;
+                const bx = boss.x * W, by = boss.y * H;
+                ctx.save();
+                ctx.fillStyle = 'rgba(168, 85, 247, 0.14)';
+                ctx.beginPath(); ctx.arc(bx, by, 28, 0, Math.PI * 2); ctx.fill();
+                ctx.strokeStyle = '#c084fc';
+                ctx.lineWidth = 2.5;
+                ctx.beginPath();
+                for (let i = 0; i < 6; i++) {
+                    const a = (Math.PI / 3) * i;
+                    const px = bx + Math.cos(a) * 19, py = by + Math.sin(a) * 19;
+                    i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
                 }
+                ctx.closePath();
+                ctx.fillStyle = '#3b0764';
+                ctx.fill();
+                ctx.stroke();
+
+                const barW = 48;
+                const hpPct = Math.max(0, boss.hp / boss.maxHp);
+                ctx.fillStyle = '#090d16';
+                ctx.fillRect(bx - barW / 2, by - 28, barW, 4.5);
+                ctx.fillStyle = '#c084fc';
+                ctx.fillRect(bx - barW / 2, by - 28, barW * hpPct, 4.5);
+
+                ctx.fillStyle = '#e9d5ff';
+                ctx.font = '800 8px "JetBrains Mono"';
+                ctx.textAlign = 'center';
+                ctx.fillText(`DAEMON (${Math.round(boss.hp)})`, bx, by - 32);
+                ctx.restore();
+            }
+
+            // Render Cyber-Minion Squads
+            state.minions.forEach(m => {
+                if (m.hp <= 0) return;
+                const mx = m.x * W, my = m.y * H;
+                const isAllyM = m.team === 1;
+                ctx.fillStyle = isAllyM ? '#38bdf8' : '#fb7185';
+                ctx.beginPath();
+                ctx.arc(mx, my, 5.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = '#090d16';
+                ctx.lineWidth = 1.2;
+                ctx.stroke();
+
+                const barW = 14;
+                const barH = 2.5;
+                const hpPct = Math.max(0, Math.min(1, m.hp / (m.maxHp || 1)));
+                ctx.fillStyle = '#090d16';
+                ctx.fillRect(mx - barW / 2, my - 10, barW, barH);
+                ctx.fillStyle = isAllyM ? '#10b981' : '#f43f5e';
+                ctx.fillRect(mx - barW / 2, my - 10, barW * hpPct, barH);
+            });
+
+            // Speed Pads
+            state.speedPads.forEach(pad => {
+                const px = pad.x * W, py = pad.y * H, pr = pad.r * Math.min(W, H);
+                ctx.beginPath();
+                ctx.arc(px, py, pr, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(52, 211, 153, 0.65)';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+                ctx.fillStyle = '#6ee7b7';
+                ctx.font = '700 8px "JetBrains Mono"';
+                ctx.textAlign = 'center';
+                ctx.fillText('SPD', px, py + 3);
+            });
+
+            // Nano-Med Stations
+            state.medStations.forEach(med => {
+                const mx = med.x * W, my = med.y * H;
+                if (med.active) {
+                    ctx.fillStyle = 'rgba(16, 185, 129, 0.25)';
+                    ctx.beginPath(); ctx.arc(mx, my, 11, 0, Math.PI * 2); ctx.fill();
+                    ctx.strokeStyle = '#10b981';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                    ctx.fillStyle = '#10b981';
+                    ctx.fillRect(mx - 5, my - 2, 10, 4);
+                    ctx.fillRect(mx - 2, my - 5, 4, 10);
+                } else {
+                    ctx.strokeStyle = 'rgba(100, 116, 139, 0.4)';
+                    ctx.beginPath(); ctx.arc(mx, my, 9, 0, Math.PI * 2); ctx.stroke();
+                }
+            });
+
+            // 4 MOBA Destructible Siege Towers
+            state.towers.forEach(tower => {
+                const tx = tower.x * W;
+                const ty = tower.y * H;
+
+                if (tower.hp <= 0) {
+                    ctx.save();
+                    ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
+                    ctx.setLineDash([3, 3]);
+                    ctx.beginPath(); ctx.arc(tx, ty, 14, 0, Math.PI * 2); ctx.stroke();
+                    ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
+                    ctx.font = '700 8px "JetBrains Mono"';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('RUINED', tx, ty + 3);
+                    ctx.restore();
+                    return;
+                }
+
+                const isAllyTower = tower.team === 1;
+                const rangePx = 0.17 * Math.min(W, H);
+
+                ctx.beginPath();
+                ctx.arc(tx, ty, rangePx, 0, Math.PI * 2);
+                ctx.fillStyle = isAllyTower ? 'rgba(6, 182, 212, 0.05)' : 'rgba(244, 63, 94, 0.05)';
+                ctx.fill();
+                ctx.strokeStyle = isAllyTower ? 'rgba(34, 211, 238, 0.22)' : 'rgba(251, 113, 133, 0.22)';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                ctx.fillStyle = isAllyTower ? '#0c4a6e' : '#881337';
+                ctx.strokeStyle = isAllyTower ? '#22d3ee' : '#fb7185';
+                ctx.lineWidth = 2.4;
+                ctx.beginPath();
+                for (let i = 0; i < 8; i++) {
+                    const a = (Math.PI / 4) * i + Math.PI / 8;
+                    const px = tx + Math.cos(a) * 16;
+                    const py = ty + Math.sin(a) * 16;
+                    i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+
+                ctx.fillStyle = isAllyTower ? '#67e8f9' : '#fda4af';
+                ctx.beginPath();
+                ctx.arc(tx, ty, 5.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                const barW = 38;
+                const hpPct = Math.max(0, tower.hp / tower.maxHp);
+                ctx.fillStyle = '#090d16';
+                ctx.fillRect(tx - barW / 2, ty - 26, barW, 4.5);
+                ctx.fillStyle = isAllyTower ? '#22d3ee' : '#fb7185';
+                ctx.fillRect(tx - barW / 2, ty - 26, barW * hpPct, 4.5);
+
+                ctx.fillStyle = '#e2e8f0';
+                ctx.font = '800 8px "JetBrains Mono"';
+                ctx.textAlign = 'center';
+                ctx.fillText(`${tower.code} (${Math.round(tower.hp)})`, tx, ty - 30);
+            });
+
+            // Destructible Cover Barriers
+            state.covers.forEach(cov => {
+                if (cov.hp <= 0) return;
+                const cx = cov.x * W, cy = cov.y * H, cw = cov.w * W, ch = cov.h * H;
+                const ratio = cov.hp / cov.maxHp;
+
+                ctx.fillStyle = '#1e293b';
+                ctx.fillRect(cx, cy, cw, ch);
+                ctx.strokeStyle = ratio < 0.45 ? '#f59e0b' : '#475569';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(cx, cy, cw, ch);
+
+                if (ratio < 0.75) {
+                    ctx.strokeStyle = '#94a3b8';
+                    ctx.lineWidth = 1.2;
+                    ctx.beginPath();
+                    ctx.moveTo(cx + cw * 0.2, cy + ch * 0.2);
+                    ctx.lineTo(cx + cw * 0.6, cy + ch * 0.5);
+                    ctx.lineTo(cx + cw * 0.35, cy + ch * 0.85);
+                    ctx.stroke();
+                }
+
+                ctx.fillStyle = '#090d16';
+                ctx.fillRect(cx, cy - 6, cw, 3.5);
+                ctx.fillStyle = ratio > 0.5 ? '#38bdf8' : '#f59e0b';
+                ctx.fillRect(cx, cy - 6, cw * ratio, 3.5);
+            });
+
+            // Right-Click Focus Target Tether Lines & Crosshairs
+            const focusedEnemySet = new Set();
+            const focusedTowerSet = new Set();
+
+            state.allies.forEach(u => {
+                if (u.hp <= 0) return;
+                if (u.focusEnemyIdx !== null && state.enemies[u.focusEnemyIdx] && state.enemies[u.focusEnemyIdx].hp > 0) {
+                    const te = state.enemies[u.focusEnemyIdx];
+                    focusedEnemySet.add(u.focusEnemyIdx);
+                    ctx.save();
+                    ctx.strokeStyle = 'rgba(244, 63, 94, 0.55)';
+                    ctx.setLineDash([5, 4]);
+                    ctx.lineWidth = 1.5;
+                    ctx.beginPath();
+                    ctx.moveTo(u.x * W, u.y * H);
+                    ctx.lineTo(te.x * W, te.y * H);
+                    ctx.stroke();
+                    ctx.restore();
+                } else if (u.focusTowerId) {
+                    const tt = [...state.towers, ...state.cores, ...(state.daemonBoss ? [state.daemonBoss] : [])].find(t => t.id === u.focusTowerId && t.hp > 0);
+                    if (tt) {
+                        focusedTowerSet.add(tt.id);
+                        ctx.save();
+                        ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
+                        ctx.setLineDash([5, 4]);
+                        ctx.lineWidth = 1.6;
+                        ctx.beginPath();
+                        ctx.moveTo(u.x * W, u.y * H);
+                        ctx.lineTo(tt.x * W, tt.y * H);
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+                }
+            });
+
+            focusedEnemySet.forEach(eIdx => {
+                const te = state.enemies[eIdx];
+                if (!te || te.hp <= 0) return;
+                const tx = te.x * W, ty = te.y * H;
+                ctx.save();
+                ctx.strokeStyle = '#fb7185';
+                ctx.lineWidth = 2;
+                ctx.beginPath(); ctx.arc(tx, ty, 22, 0, Math.PI * 2); ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(tx - 27, ty); ctx.lineTo(tx - 16, ty);
+                ctx.moveTo(tx + 16, ty); ctx.lineTo(tx + 27, ty);
+                ctx.moveTo(tx, ty - 27); ctx.lineTo(tx, ty - 16);
+                ctx.moveTo(tx, ty + 16); ctx.lineTo(tx, ty + 27);
+                ctx.stroke();
+                ctx.restore();
+            });
+
+            focusedTowerSet.forEach(tId => {
+                const tt = [...state.towers, ...state.cores, ...(state.daemonBoss ? [state.daemonBoss] : [])].find(t => t.id === tId);
+                if (!tt || tt.hp <= 0) return;
+                const tx = tt.x * W, ty = tt.y * H;
+                ctx.save();
+                ctx.strokeStyle = '#fbbf24';
+                ctx.lineWidth = 2.2;
+                ctx.strokeRect(tx - 21, ty - 21, 42, 42);
+                ctx.restore();
+            });
+
+            // Sniper Railgun Piercer Beams
+            state.railgunBeams.forEach(beam => {
+                ctx.save();
+                ctx.strokeStyle = '#f472b6';
+                ctx.lineWidth = Math.max(1.5, beam.life * 10);
+                ctx.beginPath();
+                ctx.moveTo(beam.x1 * W, beam.y1 * H);
+                ctx.lineTo(beam.x2 * W, beam.y2 * H);
+                ctx.stroke();
+                ctx.restore();
+            });
+
+            // Draw Allied Units & Tactical Waypoints
+            state.allies.forEach((u, idx) => {
+                const ux = u.x * W, uy = u.y * H;
+
+                if (u.hp > 0 && u.targetX !== null && u.targetY !== null) {
+                    const wx = u.targetX * W, wy = u.targetY * H;
+                    ctx.save();
+                    ctx.strokeStyle = 'rgba(34, 211, 238, 0.55)';
+                    ctx.setLineDash([4, 4]);
+                    ctx.beginPath(); ctx.moveTo(ux, uy); ctx.lineTo(wx, wy); ctx.stroke();
+                    ctx.setLineDash([]);
+                    ctx.strokeStyle = '#22d3ee';
+                    ctx.beginPath(); ctx.arc(wx, wy, 5, 0, Math.PI * 2); ctx.stroke();
+                    ctx.restore();
+                }
+
+                if (u.hp <= 0) {
+                    ctx.save();
+                    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+                    ctx.setLineDash([3, 3]);
+                    ctx.beginPath(); ctx.arc(ux, uy, 12, 0, Math.PI * 2); ctx.stroke();
+                    ctx.fillStyle = '#38bdf8';
+                    ctx.font = '700 9px "JetBrains Mono"';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(`REV ${u.respawnTimer.toFixed(1)}s`, ux, uy + 3);
+                    ctx.restore();
+                    return;
+                }
+
+                if (state.selectedAllyIdx === idx || state.selectedAllyIdx === -1) {
+                    ctx.strokeStyle = state.selectedAllyIdx === idx ? '#fde047' : 'rgba(34, 211, 238, 0.45)';
+                    ctx.lineWidth = state.selectedAllyIdx === idx ? 2.5 : 1.2;
+                    ctx.beginPath(); ctx.arc(ux, uy, 18, 0, Math.PI * 2); ctx.stroke();
+                }
+
+                // Vanguard Aegis Firewall Dome
+                if (u.aegisTimer > 0) {
+                    ctx.save();
+                    ctx.strokeStyle = '#38bdf8';
+                    ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+                    ctx.lineWidth = 2.4;
+                    ctx.beginPath(); ctx.arc(ux, uy, 24, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                    ctx.restore();
+                }
+
+                drawClassHull(ctx, ux, uy, u.cls, '#0284c7', '#e0f2fe', u.speedBoostTimer > 0);
+                drawUnitHealthBar(ctx, ux, uy, u.hp, u.maxHp, '#10b981', `[${idx + 1}] ${u.name}`);
+            });
+
+            // Draw Enemy Units (Respecting Fog of War on Underground Difficulty)
+            state.enemies.forEach((e, idx) => {
+                if (e.hp <= 0) return;
+                if (!isEnemyVisibleInFog(e)) return;
+
+                const ex = e.x * W, ey = e.y * H;
+
+                if (state.inspectedEnemyIdx === idx) {
+                    ctx.strokeStyle = '#fb7185';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath(); ctx.arc(ex, ey, 19, 0, Math.PI * 2); ctx.stroke();
+                }
+
+                // AIMBOT Visual Telemetry Clue: Snappy target lock laser sightline
+                if (e.cheat === 'AIMBOT') {
+                    const nearestA = findNearestTarget(e, state.allies);
+                    if (nearestA && Math.hypot(nearestA.x - e.x, nearestA.y - e.y) <= e.range * 1.15) {
+                        ctx.save();
+                        ctx.strokeStyle = 'rgba(244, 63, 94, 0.35)';
+                        ctx.lineWidth = 1;
+                        ctx.beginPath();
+                        ctx.moveTo(ex, ey);
+                        ctx.lineTo(nearestA.x * W, nearestA.y * H);
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+                }
+
+                drawClassHull(ctx, ex, ey, e.cls, '#be123c', '#ffe4e6', e.speedBoostTimer > 0);
+                drawUnitHealthBar(ctx, ex, ey, e.hp, e.maxHp, '#f43f5e', e.code);
+
+                if (e.stunTimer > 0) {
+                    ctx.fillStyle = '#fde047';
+                    ctx.font = '800 9px "JetBrains Mono"';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('FROZEN', ex, ey + 24);
+                }
+            });
+
+            // Fog of War Shading Overlay on Opposite Unscouted Lane (Underground Difficulty)
+            if (state.difficulty === 'underground') {
+                const topVisible = state.allies.some(a => a.hp > 0 && a.y < 0.50) || state.towers.some(t => t.team === 1 && t.hp > 0 && t.y < 0.50);
+                const botVisible = state.allies.some(a => a.hp > 0 && a.y >= 0.50) || state.towers.some(t => t.team === 1 && t.hp > 0 && t.y >= 0.50);
+                ctx.fillStyle = 'rgba(3, 7, 18, 0.58)';
+                if (!topVisible) {
+                    ctx.fillRect(W * 0.45, H * 0.08, W * 0.51, H * 0.30);
+                }
+                if (!botVisible) {
+                    ctx.fillRect(W * 0.45, H * 0.62, W * 0.51, H * 0.30);
+                }
+            }
+
+            // Projectiles (with WALLHACK glowing purple-red beam highlight)
+            state.projectiles.forEach(p => {
+                ctx.fillStyle = p.ignoresCover ? '#e879f9' : p.color;
+                ctx.beginPath();
+                ctx.arc(p.x * W, p.y * H, p.isCrit ? 4.4 : 3.2, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Particles
+            state.particles.forEach(pt => {
+                ctx.globalAlpha = Math.max(0, pt.life * 2);
+                ctx.fillStyle = pt.color;
+                ctx.beginPath();
+                ctx.arc(pt.x * W, pt.y * H, 2.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1;
+            });
+
+            // Floating Combat Text Popups (CRIT!, +55, EVADED, etc.)
+            state.floatingTexts.forEach(ft => {
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, ft.life / ft.maxLife);
+                ctx.fillStyle = ft.color;
+                ctx.font = '800 10px "JetBrains Mono"';
+                ctx.textAlign = 'center';
+                ctx.fillText(ft.text, ft.x * W, ft.y * H);
+                ctx.restore();
             });
         }
 
-        if (lockedEnemy || lockedTower) {
-            battle.lockCmdCd = 5.0;
-            AudioEngine.targetLock();
-            const units = battle.selectedAllyIdx === -1 ? battle.allies : [battle.allies[battle.selectedAllyIdx]];
-            units.forEach(u => {
+        function drawClassHull(ctx, x, y, clsName, fillCol, strokeCol, hasSpeed) {
+            ctx.save();
+            ctx.fillStyle = fillCol;
+            ctx.strokeStyle = hasSpeed ? '#34d399' : strokeCol;
+            ctx.lineWidth = hasSpeed ? 2.5 : 1.8;
+
+            ctx.beginPath();
+            if (clsName === 'Vanguard') {
+                for (let i = 0; i < 6; i++) {
+                    const a = (Math.PI / 3) * i;
+                    const px = x + Math.cos(a) * 13, py = y + Math.sin(a) * 13;
+                    i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+                }
+            } else if (clsName === 'Striker') {
+                ctx.moveTo(x, y - 14);
+                ctx.lineTo(x + 14, y);
+                ctx.lineTo(x, y + 14);
+                ctx.lineTo(x - 14, y);
+            } else if (clsName === 'Sniper') {
+                ctx.moveTo(x, y - 14);
+                ctx.lineTo(x + 13, y + 11);
+                ctx.lineTo(x - 13, y + 11);
+            } else {
+                const r = 12, c = 5;
+                ctx.moveTo(x - r + c, y - r);
+                ctx.lineTo(x + r - c, y - r);
+                ctx.lineTo(x + r, y - r + c);
+                ctx.lineTo(x + r, y + r - c);
+                ctx.lineTo(x + r - c, y + r);
+                ctx.lineTo(x - r + c, y + r);
+                ctx.lineTo(x - r, y + r - c);
+                ctx.lineTo(x - r, y - r + c);
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        function drawUnitHealthBar(ctx, x, y, hp, maxHp, barCol, label) {
+            const w = 32, h = 4;
+            const pct = Math.max(0, Math.min(1, hp / maxHp));
+            ctx.fillStyle = '#090d16';
+            ctx.fillRect(x - w / 2, y - 22, w, h);
+            ctx.fillStyle = barCol;
+            ctx.fillRect(x - w / 2, y - 22, w * pct, h);
+
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = '700 9px "JetBrains Mono"';
+            ctx.textAlign = 'center';
+            ctx.fillText(label, x, y - 25);
+        }
+
+        // --- ANTI-CHEAT WAVEFORM TELEMETRY RENDERER ---
+        function drawTelemetryWaveforms(timeSec) {
+            const inspected = state.enemies[state.inspectedEnemyIdx];
+            const isAimbot = inspected && inspected.cheat === 'AIMBOT' && inspected.hp > 0;
+            const isDmgHack = inspected && inspected.cheat === 'DMG_HACK' && inspected.hp > 0;
+            const isWallhack = inspected && inspected.cheat === 'WALLHACK' && inspected.hp > 0;
+
+            const apmEl = document.getElementById('telemetry-apm-val');
+            const pktEl = document.getElementById('telemetry-pkt-val');
+            if (apmEl && inspected) {
+                const apm = isAimbot ? Math.round(620 + Math.sin(timeSec * 18) * 65) : Math.round(235 + Math.sin(timeSec * 4) * 28);
+                apmEl.textContent = `${apm} APM`;
+                apmEl.className = isAimbot ? 'text-rose-400 font-bold' : 'text-cyan-400 font-bold';
+            }
+            if (pktEl && inspected) {
+                if (isDmgHack || isWallhack) {
+                    pktEl.textContent = isDmgHack ? 'ERR: 2.4x PAYLOAD' : 'ERR: CLIP-RAY PKT';
+                    pktEl.className = 'text-rose-400 font-bold';
+                } else {
+                    pktEl.textContent = '99.4% OK';
+                    pktEl.className = 'text-emerald-400 font-bold';
+                }
+            }
+
+            const apmCvs = document.getElementById('apm-canvas');
+            if (apmCvs) {
+                const ctx = apmCvs.getContext('2d');
+                const W = apmCvs.width = apmCvs.clientWidth || 240;
+                const H = apmCvs.height = apmCvs.clientHeight || 48;
+                ctx.clearRect(0, 0, W, H);
+                ctx.strokeStyle = isAimbot ? '#f43f5e' : '#22d3ee';
+                ctx.lineWidth = 1.8;
+                ctx.beginPath();
+                for (let x = 0; x < W; x += 4) {
+                    const freq = isAimbot ? 0.35 : 0.08;
+                    const amp = isAimbot ? H * 0.42 : H * 0.22;
+                    const y = H / 2 + Math.sin(x * freq + timeSec * (isAimbot ? 22 : 6)) * amp;
+                    x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+            }
+
+            const pktCvs = document.getElementById('packet-canvas');
+            if (pktCvs) {
+                const ctx = pktCvs.getContext('2d');
+                const W = pktCvs.width = pktCvs.clientWidth || 240;
+                const H = pktCvs.height = pktCvs.clientHeight || 48;
+                ctx.clearRect(0, 0, W, H);
+                ctx.strokeStyle = (isDmgHack || isWallhack) ? '#fb7185' : '#10b981';
+                ctx.lineWidth = 1.8;
+                ctx.beginPath();
+                for (let x = 0; x < W; x += 6) {
+                    const spike = (isDmgHack || isWallhack) && ((x + Math.floor(timeSec * 40)) % 24 === 0) ? -H * 0.38 : Math.cos(x * 0.1 + timeSec * 5) * 6;
+                    const y = H * 0.6 + spike;
+                    x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+            }
+        }
+
+        // --- CANVAS MOUSE INTERACTION (SINGLE-UNIT MOVE 3s CD & TARGET LOCK 5s CD) ---
+        function setupArenaMouseControls() {
+            const canvas = document.getElementById('arena-canvas');
+
+            canvas.addEventListener('click', (e) => {
+                if (!state.inBattle || state.paused || state.timeoutActive || state.counterAuditActive) return;
+                const rect = canvas.getBoundingClientRect();
+                const nx = (e.clientX - rect.left) / rect.width;
+                const ny = (e.clientY - rect.top) / rect.height;
+
+                // Clicking an ally hull selects/isolates that unit (no cooldown)
+                for (let i = 0; i < state.allies.length; i++) {
+                    const a = state.allies[i];
+                    if (a.hp > 0 && Math.hypot(a.x - nx, a.y - ny) < 0.032) {
+                        AudioEngine.click();
+                        state.selectedAllyIdx = state.selectedAllyIdx === i ? -1 : i;
+                        updateAllHUD();
+                        return;
+                    }
+                }
+
+                // Clicking an enemy hull inspects its telemetry (no cooldown)
+                for (let i = 0; i < state.enemies.length; i++) {
+                    const en = state.enemies[i];
+                    if (en.hp > 0 && isEnemyVisibleInFog(en) && Math.hypot(en.x - nx, en.y - ny) < 0.035) {
+                        AudioEngine.click();
+                        state.inspectedEnemyIdx = i;
+                        renderEnemyInspectionHUD();
+                        return;
+                    }
+                }
+
+                // Manual movement requires isolating 1 player [1-4] and respecting the 3.0s Move Cooldown
+                if (state.selectedAllyIdx === -1) {
+                    showToast('SELECT 1 PLAYER FIRST', 'Press [1–4] or click a player to issue a manual Move Order.', 'border-cyan-400');
+                    return;
+                }
+                if (state.moveOrderCd > 0) {
+                    showToast('MOVE ORDER COOLDOWN', `Manual move ready in ${state.moveOrderCd.toFixed(1)}s.`, 'border-amber-500');
+                    return;
+                }
+
+                const u = state.allies[state.selectedAllyIdx];
                 if (u && u.hp > 0) {
-                    u.focusEnemyIdx = lockedEnemy ? lockedEnemy.idx : null;
-                    u.focusTowerId = lockedTower ? lockedTower.id : null;
-                    u.holdFire = false;
-                    u.ambushMode = false;
+                    AudioEngine.click();
+                    state.moveOrderCd = 3.0;
+                    u.targetX = Math.max(0.05, Math.min(0.95, nx));
+                    u.targetY = Math.max(0.08, Math.min(0.92, ny));
+                    u.focusEnemyIdx = null;
+                    u.focusTowerId = null;
+                    updateAllHUD();
                 }
             });
-            const label = lockedEnemy ? lockedEnemy.id : lockedTower.code;
-            spawnFloatingText(nx, ny - 0.02, `LOCKED: ${label}`, '#fbbf24');
-            logBattle(`[TARGET LOCK] Focus fire ordered on ${label}!`, 'text-amber-300');
-        }
-    });
-}
 
-// --- CALL BS MODAL & REFEREE AUDIT ---
-let bsSelectedEnemyIdx = 0;
-let bsSelectedCheatId = 'aimbot';
+            canvas.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                if (!state.inBattle || state.paused || state.timeoutActive || state.counterAuditActive) return;
 
-function openBSModal() {
-    if (!battle) return;
-    battle.paused = true;
-    AudioEngine.buzzer();
-    document.getElementById('bs-modal').classList.remove('hidden');
+                // Target lock requires isolating 1 player [1-4] and respecting the 5.0s Target Cooldown
+                if (state.selectedAllyIdx === -1) {
+                    showToast('SELECT 1 PLAYER FIRST', 'Press [1–4] or click a player to lock a single-unit target.', 'border-rose-400');
+                    return;
+                }
+                if (state.targetOrderCd > 0) {
+                    showToast('TARGET LOCK COOLDOWN', `Target lock ready in ${state.targetOrderCd.toFixed(1)}s.`, 'border-amber-500');
+                    return;
+                }
 
-    const tGrid = document.getElementById('bs-target-grid');
-    tGrid.innerHTML = battle.enemies.map((e, idx) => `
-        <button data-bs-e="${idx}" class="bs-e-btn p-2.5 rounded-lg border text-left transition ${bsSelectedEnemyIdx === idx ? 'bg-rose-500/20 border-rose-400 text-white' : 'bg-slate-950 border-slate-800 text-slate-400'}">
-            <div class="text-xs font-extrabold">${e.id} (${e.cls})</div>
-            <div class="text-[10px] font-mono-tech">${e.assignedLane} LANE</div>
-        </button>
-    `).join('');
+                const u = state.allies[state.selectedAllyIdx];
+                if (!u || u.hp <= 0) return;
 
-    tGrid.querySelectorAll('.bs-e-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            bsSelectedEnemyIdx = parseInt(btn.getAttribute('data-bs-e'), 10);
-            openBSModal();
-        });
-    });
+                const rect = canvas.getBoundingClientRect();
+                const nx = (e.clientX - rect.left) / rect.width;
+                const ny = (e.clientY - rect.top) / rect.height;
 
-    const cGrid = document.getElementById('bs-cheat-grid');
-    cGrid.innerHTML = CHEAT_TYPES.map(ct => `
-        <button data-bs-c="${ct.id}" class="bs-c-btn p-2.5 rounded-lg border text-left transition ${bsSelectedCheatId === ct.id ? 'bg-rose-500/20 border-rose-400 text-white' : 'bg-slate-950 border-slate-800 text-slate-400'}">
-            <div class="text-xs font-bold">${ct.name}</div>
-            <div class="text-[10px] text-slate-400 mt-0.5">${ct.clue}</div>
-        </button>
-    `).join('');
+                // 1. Check Right-Click on Overlord Daemon Boss
+                if (state.daemonBoss && state.daemonBoss.hp > 0 && Math.hypot(state.daemonBoss.x - nx, state.daemonBoss.y - ny) < 0.05) {
+                    AudioEngine.targetLock();
+                    state.targetOrderCd = 5.0;
+                    u.focusEnemyIdx = null;
+                    u.focusTowerId = state.daemonBoss.id;
+                    u.targetX = null;
+                    u.targetY = null;
+                    addBattleLog('BOSS FOCUS', `${u.name} locked onto OVERLORD DAEMON (5.0s lock CD)!`, 'text-purple-300');
+                    updateAllHUD();
+                    return;
+                }
 
-    cGrid.querySelectorAll('.bs-c-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            bsSelectedCheatId = btn.getAttribute('data-bs-c');
-            openBSModal();
-        });
-    });
-}
+                // 2. Check Right-Click on Rival Siege Tower
+                for (let i = 0; i < state.towers.length; i++) {
+                    const tw = state.towers[i];
+                    if (tw.team === -1 && tw.hp > 0 && Math.hypot(tw.x - nx, tw.y - ny) < 0.045) {
+                        AudioEngine.targetLock();
+                        state.targetOrderCd = 5.0;
+                        u.focusEnemyIdx = null;
+                        u.focusTowerId = tw.id;
+                        u.targetX = null;
+                        u.targetY = null;
+                        addBattleLog('SIEGE ORDER', `${u.name} focusing ${tw.code} TOWER (5.0s lock CD)!`, 'text-amber-300');
+                        updateAllHUD();
+                        return;
+                    }
+                }
 
-function submitBSAccusation() {
-    if (!battle) return;
-    const suspect = battle.enemies[bsSelectedEnemyIdx];
-    document.getElementById('bs-modal').classList.add('hidden');
-    battle.paused = false;
-    lastTimestamp = performance.now();
+                // 3. Check Right-Click on Exposed Rival Main Core
+                const rivalCore = state.cores.find(c => c.team === -1 && c.hp > 0);
+                if (rivalCore && Math.hypot(rivalCore.x - nx, rivalCore.y - ny) < 0.05) {
+                    if (!isCoreExposed(-1)) {
+                        showToast('CORE SHIELDED', 'Destroy either Rival Top or Bot Siege Tower first to expose the Rival Core!', 'border-amber-500');
+                        return;
+                    }
+                    AudioEngine.targetLock();
+                    state.targetOrderCd = 5.0;
+                    u.focusEnemyIdx = null;
+                    u.focusTowerId = rivalCore.id;
+                    u.targetX = null;
+                    u.targetY = null;
+                    addBattleLog('CORE ASSAULT', `${u.name} assaulting RIVAL MAIN CORE (5.0s lock CD)!`, 'text-cyan-300');
+                    updateAllHUD();
+                    return;
+                }
 
-    if (suspect && suspect.isCheater && suspect.cheatType === bsSelectedCheatId && !suspect.reported) {
-        suspect.reported = true;
-        suspect.isCheater = false;
-        suspect.hp = 0;
-        suspect.respawnTimer = 14.0;
-        gameState.bsCaughtCount++;
-        gameState.cash += 6000;
-        battle.scoreAlly += 120;
-        updateHeaderHUD();
-        AudioEngine.capture();
-        showToast(`CAUGHT RED-HANDED! ${suspect.id} banned for ${suspect.cheatName} (+$6,000 & +120 Pts)!`, 'emerald');
-        logBattle(`[REFEREE AUDIT] FRAUD CONFIRMED on ${suspect.id} (${suspect.cheatName})! Bounty +$6,000.`, 'text-emerald-400');
-    } else {
-        gameState.lives = Math.max(0, gameState.lives - 1);
-        gameState.cash = Math.max(0, gameState.cash - 4000);
-        updateHeaderHUD();
-        AudioEngine.buzzer();
-        showToast('FALSE ACCUSATION! Referee fined your org -$4,000 & -1 Integrity Heart.', 'rose');
-        logBattle(`[REFEREE AUDIT] Charge dismissed! Clean telemetry found (-1 Heart, -$4,000).`, 'text-rose-400');
-        if (gameState.lives <= 0) {
-            endMatch(false, 'Your Integrity Hearts hit zero after a failed referee challenge!');
-        }
-    }
-}
+                // 4. Check Right-Click on Enemy Unit
+                let clickedEnemyIdx = -1;
+                let bestDist = 0.045;
+                state.enemies.forEach((en, idx) => {
+                    if (en.hp <= 0 || !isEnemyVisibleInFog(en)) return;
+                    const d = Math.hypot(en.x - nx, en.y - ny);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        clickedEnemyIdx = idx;
+                    }
+                });
 
-// --- END MATCH & PRESS CONFERENCE ---
-function endMatch(playerWon, reasonText) {
-    if (!battle) return;
-    if (animFrameId) cancelAnimationFrame(animFrameId);
-
-    // Persist fatigue & ult charge back to campaign roster
-    battle.allies.forEach((a, idx) => {
-        if (gameState.roster[idx]) {
-            gameState.roster[idx].tiredness = Math.min(100, a.tiredness + 12);
-            gameState.roster[idx].ultCharge = a.ultCharge;
-        }
-    });
-
-    if (playerWon) {
-        gameState.matchesWon++;
-        const prize = 6500 + gameState.round * 1200;
-        gameState.cash += prize;
-    } else {
-        gameState.lives = Math.max(0, gameState.lives - 1);
-    }
-
-    updateHeaderHUD();
-    battle = null;
-
-    if (gameState.lives <= 0) {
-        showGameOver(false, reasonText);
-        return;
-    }
-
-    if (gameState.round >= gameState.maxRounds && playerWon) {
-        showGameOver(true, 'You conquered all 8 rounds of the Cyber-League and claimed the Championship Trophy!');
-        return;
-    }
-
-    openPressConference(playerWon, reasonText);
-}
-
-function openPressConference(playerWon, reasonText) {
-    const modal = document.getElementById('press-modal');
-    modal.classList.remove('hidden');
-    document.getElementById('press-match-headline').textContent = playerWon
-        ? `VICTORY IN ROUND ${gameState.round}`
-        : `DEFEAT IN ROUND ${gameState.round}`;
-    document.getElementById('press-result-banner').textContent = reasonText;
-
-    const questions = [
-        {
-            reporter: 'CYBER-NEWS NETWORK',
-            q: 'Your squad utilized aggressive bush rotations and lane pressure today. How do you respond to rival coaches questioning your telemetry?',
-            choices: [
-                { text: '"Pure mechanical discipline and map awareness." (+10% Morale)', effect: () => { gameState.morale = Math.min(100, gameState.morale + 10); } },
-                { text: '"Our sponsors love a dominant show." (+$2,500 Funds, -5% Morale)', effect: () => { gameState.cash += 2500; gameState.morale = Math.max(10, gameState.morale - 5); } },
-                { text: '"Tell the league to audit their routers, not ours." (+$1,500 Funds, +5% Morale)', effect: () => { gameState.cash += 1500; gameState.morale = Math.min(100, gameState.morale + 5); } }
-            ]
-        }
-    ];
-
-    const qObj = questions[0];
-    document.getElementById('press-q-counter').textContent = 'QUESTION 1 / 1';
-    document.getElementById('press-reporter-name').textContent = qObj.reporter;
-    document.getElementById('press-question-text').textContent = qObj.q;
-
-    const list = document.getElementById('press-choices-list');
-    list.innerHTML = qObj.choices.map((ch, idx) => `
-        <button data-ch="${idx}" class="press-ch-btn w-full p-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 hover:border-cyan-400/50 text-left text-xs font-semibold text-slate-200 transition">
-            ${ch.text}
-        </button>
-    `).join('');
-
-    list.querySelectorAll('.press-ch-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const idx = parseInt(btn.getAttribute('data-ch'), 10);
-            qObj.choices[idx].effect();
-            updateHeaderHUD();
-            modal.classList.add('hidden');
-            gameState.round++;
-            openLockerRoomHQ();
-        });
-    });
-}
-
-// --- LOCKER ROOM HQ & BLACK MARKET ---
-function openLockerRoomHQ() {
-    document.getElementById('battle-view').classList.add('hidden');
-    const hq = document.getElementById('hq-view');
-    hq.classList.remove('hidden');
-    hq.classList.add('flex');
-    document.getElementById('next-round-num').textContent = gameState.round;
-
-    // Refresh shop offers
-    gameState.shopDeckOffers = [...STANDARD_CARDS].sort(() => Math.random() - 0.5).slice(0, 3);
-    gameState.shopIllegalOffers = [...ILLEGAL_CARDS];
-
-    renderHQTab();
-}
-
-function renderHQTab() {
-    document.querySelectorAll('.hq-tab-btn').forEach(btn => {
-        const tab = btn.getAttribute('data-hq-tab');
-        if (tab === gameState.hqTab) {
-            btn.className = 'hq-tab-btn py-2.5 px-3 rounded-lg border font-bold text-xs transition text-left bg-cyan-500/20 border-cyan-400 text-cyan-200';
-        } else {
-            btn.className = 'hq-tab-btn py-2.5 px-3 rounded-lg border font-bold text-xs transition text-left bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700';
-        }
-    });
-
-    const content = document.getElementById('hq-tab-content');
-    if (gameState.hqTab === 'roster') {
-        content.innerHTML = `
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                ${gameState.roster.map((p, idx) => `
-                    <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5">
-                        <div class="flex items-center justify-between mb-2">
-                            <div>
-                                <span class="text-sm font-extrabold text-white">${p.name}</span>
-                                <span class="text-xs font-mono-tech text-cyan-400 ml-2">${p.cls} • ${p.lane}</span>
-                            </div>
-                            <span class="text-xs font-mono-tech ${p.tiredness > 50 ? 'text-rose-400' : 'text-emerald-400'}">FATIGUE ${p.tiredness}%</span>
-                        </div>
-                        <div class="text-xs font-mono-tech text-slate-400 mb-3">AIM: ${p.aim} • REFLEX: ${p.reflex}</div>
-                        <div class="flex flex-wrap gap-2">
-                            <button data-train="${idx}" class="hq-train-btn px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-xs font-bold text-cyan-300">
-                                AIM DRILL ($2,000)
-                            </button>
-                            <button data-rest="${idx}" class="hq-rest-btn px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-xs font-bold text-emerald-300">
-                                CRYO-REST ($1,500)
-                            </button>
-                            <button data-lane="${idx}" class="hq-lane-btn px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200">
-                                SWAP LANE (${p.lane === 'TOP' ? 'BOT' : 'TOP'})
-                            </button>
-                        </div>
-                    </div>
-                `).join('')}
-            </div>
-        `;
-
-        content.querySelectorAll('.hq-train-btn').forEach(b => b.addEventListener('click', () => {
-            const i = parseInt(b.getAttribute('data-train'), 10);
-            if (gameState.cash < 2000) return showToast('Not enough funds ($2,000)!', 'rose');
-            gameState.cash -= 2000;
-            gameState.roster[i].aim = Math.min(99, gameState.roster[i].aim + 3);
-            gameState.roster[i].reflex = Math.min(99, gameState.roster[i].reflex + 2);
-            updateHeaderHUD(); renderHQTab();
-            showToast(`${gameState.roster[i].name} completed aim drills!`, 'cyan');
-        }));
-
-        content.querySelectorAll('.hq-rest-btn').forEach(b => b.addEventListener('click', () => {
-            const i = parseInt(b.getAttribute('data-rest'), 10);
-            if (gameState.cash < 1500) return showToast('Not enough funds ($1,500)!', 'rose');
-            gameState.cash -= 1500;
-            gameState.roster[i].tiredness = Math.max(0, gameState.roster[i].tiredness - 35);
-            updateHeaderHUD(); renderHQTab();
-            showToast(`${gameState.roster[i].name} recovered in cryo-pod!`, 'emerald');
-        }));
-
-        content.querySelectorAll('.hq-lane-btn').forEach(b => b.addEventListener('click', () => {
-            const i = parseInt(b.getAttribute('data-lane'), 10);
-            gameState.roster[i].lane = gameState.roster[i].lane === 'TOP' ? 'BOT' : 'TOP';
-            renderHQTab();
-        }));
-    } else if (gameState.hqTab === 'market') {
-        content.innerHTML = `
-            <div class="mb-3 text-xs text-slate-400">Sign a Free Agent to replace your lowest-rated squad member:</div>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                ${FREE_AGENTS.map((fa, idx) => `
-                    <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between">
-                        <div>
-                            <div class="text-sm font-extrabold text-white">${fa.name}</div>
-                            <div class="text-xs font-mono-tech text-cyan-400">${fa.cls}</div>
-                            <div class="text-xs font-mono-tech text-slate-400 mt-2">AIM: ${fa.aim} • REFLEX: ${fa.reflex}</div>
-                        </div>
-                        <button data-fa="${idx}" class="hq-sign-btn mt-3 w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-extrabold text-white">
-                            SIGN ($${fa.salary.toLocaleString()})
-                        </button>
-                    </div>
-                `).join('')}
-            </div>
-        `;
-        content.querySelectorAll('.hq-sign-btn').forEach(b => b.addEventListener('click', () => {
-            const fa = FREE_AGENTS[parseInt(b.getAttribute('data-fa'), 10)];
-            if (gameState.cash < fa.salary) return showToast('Insufficient funds!', 'rose');
-            gameState.cash -= fa.salary;
-            gameState.roster[3] = { id: 'P4', name: fa.name, cls: fa.cls, aim: fa.aim, reflex: fa.reflex, tiredness: 0, lane: 'BOT', ultCharge: 0 };
-            updateHeaderHUD(); renderHQTab();
-            showToast(`Signed ${fa.name} to active roster!`, 'emerald');
-        }));
-    } else if (gameState.hqTab === 'coach') {
-        content.innerHTML = `
-            <div class="mb-3 text-xs text-slate-400">Purchase legitimate Strategy Command cards for your match deck:</div>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                ${gameState.shopDeckOffers.map((c, idx) => `
-                    <div class="standard-card rounded-xl p-3.5 flex flex-col justify-between">
-                        <div>
-                            <div class="text-sm font-extrabold text-cyan-300">${c.name}</div>
-                            <p class="text-xs text-slate-300 mt-1">${c.desc}</p>
-                        </div>
-                        <button data-buy-std="${idx}" class="hq-buy-std mt-3 w-full py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold">
-                            BUY CARD ($${c.cost.toLocaleString()})
-                        </button>
-                    </div>
-                `).join('')}
-            </div>
-        `;
-        content.querySelectorAll('.hq-buy-std').forEach(b => b.addEventListener('click', () => {
-            const card = gameState.shopDeckOffers[parseInt(b.getAttribute('data-buy-std'), 10)];
-            if (gameState.cash < card.cost) return showToast('Insufficient funds!', 'rose');
-            gameState.cash -= card.cost;
-            gameState.deck.push(card.id);
-            updateHeaderHUD();
-            showToast(`Added ${card.name} to Strategy Deck!`, 'cyan');
-        }));
-    } else if (gameState.hqTab === 'shady') {
-        content.innerHTML = `
-            <div class="mb-3 p-2.5 rounded-lg bg-rose-950/40 border border-rose-500/40 text-xs text-rose-200">
-                <strong>THE PROGRAMMER (BLACK-MARKET EXPLOITS):</strong> Deploying illegal commands spikes Rival Suspicion (Heat). Reach 100% Heat and you must survive an emergency log-wipe QTE!
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                ${gameState.shopIllegalOffers.map((c, idx) => `
-                    <div class="illegal-card rounded-xl p-3.5 flex flex-col justify-between">
-                        <div>
-                            <div class="flex items-center justify-between">
-                                <span class="text-sm font-extrabold text-rose-300 font-mono-tech">${c.name}</span>
-                                <span class="text-[10px] font-mono-tech px-2 py-0.5 rounded bg-rose-500/25 text-rose-200">+${c.heatGain}% HEAT</span>
-                            </div>
-                            <p class="text-xs text-slate-300 mt-1.5">${c.desc}</p>
-                        </div>
-                        <button data-buy-ill="${idx}" class="hq-buy-ill mt-3 w-full py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold">
-                            INSTALL EXPLOIT ($${c.cost.toLocaleString()})
-                        </button>
-                    </div>
-                `).join('')}
-            </div>
-        `;
-        content.querySelectorAll('.hq-buy-ill').forEach(b => b.addEventListener('click', () => {
-            const card = gameState.shopIllegalOffers[parseInt(b.getAttribute('data-buy-ill'), 10)];
-            if (gameState.cash < card.cost) return showToast('Insufficient funds!', 'rose');
-            gameState.cash -= card.cost;
-            gameState.deck.push(card.id);
-            updateHeaderHUD();
-            showToast(`Installed ${card.name} into Strategy Deck!`, 'rose');
-        }));
-    }
-}
-
-// --- RULE BOOK SUBSECTIONS (UPDATED FOR v0.9b) ---
-const RULE_SECTIONS = [
-    `<h4 class="text-cyan-300 font-extrabold uppercase">01. 2-Lane MOBA & Squad Controls</h4>
-     <p>Command your 4-player squad across Top and Bottom lanes connected by jungle bridges.</p>
-     <ul class="list-disc pl-5 space-y-1">
-       <li><strong>[1–4] + Left-Click:</strong> Issue a tactical waypoint move order (3.0s cooldown).</li>
-       <li><strong>[1–4] + Right-Click:</strong> Focus-fire lock onto a visible rival player or Siege Tower (5.0s cooldown).</li>
-       <li><strong>[Q / W / E / R]:</strong> Switch global squad stance between ATTACK, PUSH, HOLD, and RETREAT.</li>
-       <li><strong>[F] or Roster Button:</strong> Unleash a player's Class Ultimate at 100% charge.</li>
-     </ul>`,
-    `<h4 class="text-cyan-300 font-extrabold uppercase">02. Classes & Respawn Timers</h4>
-     <p>Every squad member fills one of four tactical roles, respawning at your base Nexus 8.0s after elimination:</p>
-     <ul class="list-disc pl-5 space-y-1">
-       <li><strong>Vanguard:</strong> High-armor frontline tank; Ultimate <em>Aegis Firewall</em> grants 75% damage reduction + overshield.</li>
-       <li><strong>Striker:</strong> Agile flanker; Ultimate <em>Phase Dash</em> blinks onto the nearest enemy for heavy burst damage.</li>
-       <li><strong>Sniper:</strong> Long-range marksman; Ultimate <em>Railgun Piercer</em> snipes the lowest-HP rival anywhere on the map.</li>
-       <li><strong>Tactician:</strong> Support medic emitting periodic healing pulses; Ultimate <em>Nano-Overdrive</em> heals and speeds the whole squad.</li>
-     </ul>`,
-    `<h4 class="text-emerald-300 font-extrabold uppercase">03. Stealth Bushes, Ambush Strikes & Overlord Boss</h4>
-     <p>Cyber-foliage Stealth Bushes line Top Lane, Bottom Lane, and center bridge flanks on both maps:</p>
-     <ul class="list-disc pl-5 space-y-1">
-       <li><strong>Line-of-Sight Stealth:</strong> Units inside a bush turn semi-transparent and disappear from opposing radar/auto-targeting until an enemy enters the same bush, steps within close reveal radius, or the unit opens fire.</li>
-       <li><strong>Ambush Strike:</strong> Firing the first shot out of stealth deals a guaranteed <strong>+35% Crit/Burst Damage</strong>.</li>
-       <li><strong>Upgraded Rival AI:</strong> Injured rivals (&lt; 40% HP) sprint to active Nano-Med Stations, while rival Strikers hide in lane bushes to ambush advancing allies and Cyber-Minions.</li>
-       <li><strong>Overlord Daemon:</strong> Spawns in center jungle at 45.0s for +120 Pts and a 20s +25% DMG/SPD buff.</li>
-     </ul>`,
-    `<h4 class="text-rose-300 font-extrabold uppercase">04. Strategy Commands & Black-Market Exploits</h4>
-     <p>Play Strategy Cards from your 3-card hand during live matches. Standard commands include <strong>SNEAK UP</strong> (paths selected unit or squad into nearest Stealth Bush & holds fire for an Ambush Strike). Visit <strong>The Programmer</strong> in HQ for illegal exploits:</p>
-     <ul class="list-disc pl-5 space-y-1">
-       <li><strong>TELEPORT_FLANK.EXE (+30% Heat):</strong> Warps your selected unit (or squad) behind the enemy backline in their lane.</li>
-       <li><strong>MINION_HIJACK.SYS (+25% Heat):</strong> Converts all active enemy Cyber-Minions to switch teams and attack their own Siege Towers.</li>
-       <li><strong>TOWER_SPOOF.DLL (+35% Heat):</strong> Masks your squad's ID packets so Rival Siege Towers & Core cannot target your players for 6.0s.</li>
-       <li><strong>HIVE_MIND_SYNC.BIN (+28% Heat):</strong> Forces all 4 allies to synchronize fire on the same target with zero attack delay while visibly spiking your APM waveform.</li>
-     </ul>`,
-    `<h4 class="text-amber-300 font-extrabold uppercase">05. Calling BS & Siege Towers</h4>
-     <p>Destroy enemy Siege Towers (+150 Pts) to open a path to the Rival Nexus Core (instant knockout win). Meanwhile, monitor rival APM and Packet Integrity waveforms on the right panel. When you spot an aimbot, wallhack, lag-switch, or damage mod, slam <strong>CALL BS!</strong> to ban the cheater for +$6,000 and +120 Pts.</p>`
-];
-
-function openRulesModal(tabIdx = 0) {
-    document.getElementById('rules-modal').classList.remove('hidden');
-    document.querySelectorAll('.rule-tab-btn').forEach((btn, i) => {
-        btn.className = i === tabIdx
-            ? 'rule-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold transition bg-cyan-500/20 border border-cyan-400 text-cyan-200'
-            : 'rule-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold transition bg-slate-900 border border-slate-800 text-slate-400 hover:text-white';
-    });
-    document.getElementById('rule-tab-body').innerHTML = RULE_SECTIONS[tabIdx] || RULE_SECTIONS[0];
-}
-
-function showGameOver(victory, desc) {
-    document.getElementById('battle-view').classList.add('hidden');
-    document.getElementById('hq-view').classList.add('hidden');
-    const modal = document.getElementById('gameover-modal');
-    modal.classList.remove('hidden');
-    document.getElementById('gameover-title').textContent = victory ? 'CYBER-LEAGUE CHAMPIONS!' : 'SEASON TERMINATED';
-    document.getElementById('gameover-title').className = victory
-        ? 'text-2xl font-extrabold text-emerald-400 uppercase tracking-wider mb-2'
-        : 'text-2xl font-extrabold text-rose-500 uppercase tracking-wider mb-2';
-    document.getElementById('gameover-desc').textContent = desc;
-    document.getElementById('gameover-stats').innerHTML = `
-        <div>ROUNDS REACHED: <span class="text-cyan-400">${gameState.round} / ${gameState.maxRounds}</span></div>
-        <div>MATCHES WON: <span class="text-emerald-400">${gameState.matchesWon}</span></div>
-        <div>CHEATERS BANNED: <span class="text-amber-400">${gameState.bsCaughtCount}</span></div>
-        <div>FINAL TREASURY: <span class="text-white">$${gameState.cash.toLocaleString()}</span></div>
-    `;
-}
-
-// --- EVENT WIRING ON DOM LOAD ---
-document.addEventListener('DOMContentLoaded', () => {
-    setupCanvasControls();
-
-    // Difficulty Selection
-    document.querySelectorAll('.diff-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            selectedDifficultyKey = btn.getAttribute('data-diff');
-            document.querySelectorAll('.diff-btn').forEach(b => {
-                b.className = b === btn
-                    ? 'diff-btn p-3 rounded-xl border text-left transition bg-cyan-500/15 border-cyan-400'
-                    : 'diff-btn p-3 rounded-xl border text-left transition bg-slate-900 border-slate-800 hover:border-cyan-500/50';
+                if (clickedEnemyIdx !== -1) {
+                    AudioEngine.targetLock();
+                    state.targetOrderCd = 5.0;
+                    const targetEnemy = state.enemies[clickedEnemyIdx];
+                    state.inspectedEnemyIdx = clickedEnemyIdx;
+                    u.focusEnemyIdx = clickedEnemyIdx;
+                    u.focusTowerId = null;
+                    u.targetX = null;
+                    u.targetY = null;
+                    addBattleLog('FOCUS FIRE', `${u.name} locked onto ${targetEnemy.code} (${targetEnemy.cls})!`, 'text-rose-300');
+                    updateAllHUD();
+                }
             });
-        });
-    });
-
-    // Audio Toggles
-    const toggleAudio = () => {
-        AudioEngine.enabled = !AudioEngine.enabled;
-        document.getElementById('menu-audio-label').textContent = `AUDIO: ${AudioEngine.enabled ? 'ON' : 'OFF'}`;
-        document.getElementById('btn-hud-audio').textContent = `SFX: ${AudioEngine.enabled ? 'ON' : 'OFF'}`;
-    };
-    document.getElementById('btn-menu-audio').addEventListener('click', toggleAudio);
-    document.getElementById('btn-hud-audio').addEventListener('click', toggleAudio);
-
-    // Start Season & Return Menu
-    document.getElementById('btn-start-season').addEventListener('click', () => {
-        createFreshCampaign(selectedDifficultyKey);
-        startMatch();
-    });
-    document.getElementById('btn-restart-game').addEventListener('click', () => {
-        document.getElementById('gameover-modal').classList.add('hidden');
-        createFreshCampaign(selectedDifficultyKey);
-        startMatch();
-    });
-    document.getElementById('btn-gameover-menu').addEventListener('click', () => {
-        document.getElementById('gameover-modal').classList.add('hidden');
-        document.getElementById('main-menu-view').classList.remove('hidden');
-    });
-    document.getElementById('btn-return-menu').addEventListener('click', () => {
-        if (animFrameId) cancelAnimationFrame(animFrameId);
-        battle = null;
-        document.getElementById('battle-view').classList.add('hidden');
-        document.getElementById('hq-view').classList.add('hidden');
-        document.getElementById('main-menu-view').classList.remove('hidden');
-    });
-
-    // Rule Book
-    document.getElementById('btn-menu-rules').addEventListener('click', () => openRulesModal(0));
-    document.getElementById('btn-open-rules').addEventListener('click', () => openRulesModal(0));
-    document.getElementById('btn-close-rules').addEventListener('click', () => document.getElementById('rules-modal').classList.add('hidden'));
-    document.querySelectorAll('.rule-tab-btn').forEach(btn => {
-        btn.addEventListener('click', () => openRulesModal(parseInt(btn.getAttribute('data-rule-tab'), 10)));
-    });
-
-    // Select All Squad
-    const selectAll = () => {
-        if (!battle) return;
-        battle.selectedAllyIdx = -1;
-        updateSelectionUI();
-        renderAllyRoster();
-    };
-    document.getElementById('btn-select-all').addEventListener('click', selectAll);
-    document.getElementById('btn-floating-all').addEventListener('click', selectAll);
-
-    // Stance Buttons
-    document.querySelectorAll('.stance-btn').forEach(btn => {
-        btn.addEventListener('click', () => setStance(btn.getAttribute('data-stance')));
-    });
-
-    // Manual Pause
-    const toggleManualPause = () => {
-        if (!battle || battle.paused || battle.counterAudit.active) return;
-        battle.manualPaused = !battle.manualPaused;
-        document.getElementById('pause-overlay').classList.toggle('hidden', !battle.manualPaused);
-        if (!battle.manualPaused) lastTimestamp = performance.now();
-    };
-    document.getElementById('btn-pause-match').addEventListener('click', toggleManualPause);
-    document.getElementById('btn-resume-pause').addEventListener('click', toggleManualPause);
-
-    // Tactical Timeout
-    document.getElementById('btn-timeout').addEventListener('click', () => {
-        if (!battle || battle.paused || battle.timeoutCharges <= 0) return;
-        battle.timeoutCharges--;
-        battle.paused = true;
-        document.getElementById('timeout-charges').textContent = `${battle.timeoutCharges} LEFT`;
-        battle.allies.forEach(a => { a.tiredness = Math.max(0, a.tiredness - 45); });
-        document.getElementById('timeout-overlay').classList.remove('hidden');
-    });
-    document.getElementById('btn-resume-timeout').addEventListener('click', () => {
-        if (!battle) return;
-        battle.paused = false;
-        lastTimestamp = performance.now();
-        document.getElementById('timeout-overlay').classList.add('hidden');
-    });
-
-    // Counter-Audit QTE Buttons
-    document.getElementById('btn-wipe-logs').addEventListener('click', handleWipeLogClick);
-    document.getElementById('btn-bribe-audit').addEventListener('click', handleEmergencyScramble);
-
-    // Deck Inspector
-    document.getElementById('btn-inspect-deck').addEventListener('click', () => {
-        if (!battle) return;
-        const body = document.getElementById('deck-modal-body');
-        body.innerHTML = gameState.deck.map(id => {
-            const c = ALL_CARDS_BY_ID[id];
-            return `<div class="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex justify-between items-center">
-                <div><strong class="${c.isIllegal ? 'text-rose-400' : 'text-cyan-300'}">${c.name}</strong><div class="text-slate-400 text-[11px]">${c.desc}</div></div>
-            </div>`;
-        }).join('');
-        document.getElementById('deck-modal').classList.remove('hidden');
-    });
-    document.getElementById('btn-close-deck').addEventListener('click', () => document.getElementById('deck-modal').classList.add('hidden'));
-
-    // Call BS Modal
-    document.getElementById('btn-call-bs').addEventListener('click', openBSModal);
-    document.getElementById('btn-close-bs').addEventListener('click', () => {
-        document.getElementById('bs-modal').classList.add('hidden');
-        if (battle) { battle.paused = false; lastTimestamp = performance.now(); }
-    });
-    document.getElementById('btn-cancel-bs').addEventListener('click', () => {
-        document.getElementById('bs-modal').classList.add('hidden');
-        if (battle) { battle.paused = false; lastTimestamp = performance.now(); }
-    });
-    document.getElementById('btn-submit-bs').addEventListener('click', submitBSAccusation);
-
-    // HQ Tabs & Next Round
-    document.querySelectorAll('.hq-tab-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            gameState.hqTab = btn.getAttribute('data-hq-tab');
-            renderHQTab();
-        });
-    });
-    document.getElementById('btn-start-next-round').addEventListener('click', startMatch);
-
-    // Keyboard Hotkeys
-    document.addEventListener('keydown', (e) => {
-        if (!battle) return;
-        const k = e.key.toLowerCase();
-        if (battle.counterAudit.active && e.code === 'Space') {
-            e.preventDefault();
-            handleWipeLogClick();
-            return;
         }
-        if (k === '1' || k === '2' || k === '3' || k === '4') {
-            const idx = parseInt(k, 10) - 1;
-            battle.selectedAllyIdx = (battle.selectedAllyIdx === idx) ? -1 : idx;
-            updateSelectionUI();
-            renderAllyRoster();
-        } else if (k === 'escape') {
-            selectAll();
-        } else if (k === 'q') {
-            setStance('ATTACK');
-        } else if (k === 'w') {
-            setStance('PUSH');
-        } else if (k === 'e') {
-            setStance('HOLD');
-        } else if (k === 'r') {
-            setStance('RETREAT');
-        } else if (k === 'f') {
-            const targetIdx = battle.selectedAllyIdx !== -1
-                ? battle.selectedAllyIdx
-                : battle.allies.findIndex(a => a.hp > 0 && a.ultCharge >= 100);
-            if (targetIdx !== -1) triggerUnitUltimate(targetIdx);
-        } else if (k === 'p') {
-            toggleManualPause();
+
+        // --- KEYBOARD HOTKEYS ---
+        function setupKeyboardHotkeys() {
+            window.addEventListener('keydown', (e) => {
+                if (state.onMainMenu) return;
+                if (!document.getElementById('bs-modal').classList.contains('hidden')) return;
+                if (!document.getElementById('rules-modal').classList.contains('hidden')) return;
+                if (!document.getElementById('press-modal').classList.contains('hidden')) return;
+
+                if (!state.inBattle) return;
+
+                if (state.counterAuditActive) {
+                    if (e.code === 'Space') {
+                        e.preventDefault();
+                        advanceCounterAuditWipe();
+                    }
+                    return;
+                }
+
+                const key = e.key.toUpperCase();
+                if (key === 'P') {
+                    e.preventDefault();
+                    toggleMatchPause();
+                    return;
+                }
+
+                if (key === '1' || key === '2' || key === '3' || key === '4') {
+                    const idx = Number(key) - 1;
+                    if (idx < state.allies.length) {
+                        AudioEngine.click();
+                        state.selectedAllyIdx = state.selectedAllyIdx === idx ? -1 : idx;
+                        updateAllHUD();
+                    }
+                } else if (key === 'F') {
+                    e.preventDefault();
+                    if (state.selectedAllyIdx !== -1) {
+                        triggerUnitUltimate(state.selectedAllyIdx);
+                    } else {
+                        const readyIdx = state.allies.findIndex(a => a.hp > 0 && (a.ultCharge || 0) >= 100);
+                        if (readyIdx !== -1) {
+                            triggerUnitUltimate(readyIdx);
+                        } else {
+                            showToast('ULTIMATE CHARGING', 'No squad member has reached 100% Ultimate Charge yet.', 'border-amber-500');
+                        }
+                    }
+                } else if (e.key === 'Escape' || e.code === 'Space') {
+                    e.preventDefault();
+                    AudioEngine.click();
+                    state.selectedAllyIdx = -1;
+                    updateAllHUD();
+                } else if (key === 'Q') {
+                    setSquadStance('ATTACK');
+                } else if (key === 'W') {
+                    setSquadStance('PUSH');
+                } else if (key === 'E') {
+                    setSquadStance('HOLD');
+                } else if (key === 'R') {
+                    setSquadStance('RETREAT');
+                } else if (key === 'Z') {
+                    playStrategyCard(0);
+                } else if (key === 'X') {
+                    playStrategyCard(1);
+                } else if (key === 'C') {
+                    playStrategyCard(2);
+                }
+            });
         }
-    });
-});
+
+        function toggleMatchPause() {
+            if (!state.inBattle || state.timeoutActive || state.counterAuditActive) return;
+            AudioEngine.click();
+            state.paused = !state.paused;
+            const ov = document.getElementById('pause-overlay');
+            if (state.paused) ov.classList.remove('hidden');
+            else ov.classList.add('hidden');
+            updateAllHUD();
+        }
+
+        // --- GAME OVER SCREEN ---
+        function triggerGameOver(victory, reason) {
+            state.inBattle = false;
+            document.getElementById('gameover-title').textContent = victory ? 'CYBER-LEAGUE CHAMPIONS!' : 'SEASON TERMINATED';
+            document.getElementById('gameover-title').className = `text-2xl font-extrabold uppercase tracking-wider mb-2 ${victory ? 'text-cyan-400' : 'text-rose-500'}`;
+            document.getElementById('gameover-desc').textContent = reason;
+            document.getElementById('gameover-stats').innerHTML = `
+                <div>CIRCUIT DIFFICULTY: <span class="text-cyan-300 font-bold uppercase">${DIFFICULTIES[state.difficulty].label}</span></div>
+                <div>ROUNDS COMPLETED: <span class="text-white font-bold">${state.round} / ${state.maxRounds}</span></div>
+                <div>MATCH VICTORIES: <span class="text-emerald-400 font-bold">${state.wins}</span></div>
+                <div>CHEATERS BUSTED (CALL BS): <span class="text-cyan-400 font-bold">${state.bsCaughtCount}</span></div>
+                <div>ILLEGAL SCRIPTS DEPLOYED: <span class="text-rose-400 font-bold">${state.illegalUsedTotal}</span></div>
+                <div>FINAL TREASURY: <span class="text-amber-300 font-bold">$${state.cash.toLocaleString()}</span></div>
+            `;
+            document.getElementById('gameover-modal').classList.remove('hidden');
+        }
+
+        // --- MAIN ANIMATION LOOP ---
+        let lastFrameTs = performance.now();
+        let hudSyncTimer = 0;
+
+        function mainLoop(now) {
+            const dt = Math.min(0.05, (now - lastFrameTs) / 1000);
+            lastFrameTs = now;
+
+            if (state.inBattle) {
+                updateBattleSimulation(dt);
+                drawArenaCanvas();
+                drawTelemetryWaveforms(now / 1000);
+
+                hudSyncTimer += dt;
+                if (hudSyncTimer >= 0.15) {
+                    hudSyncTimer = 0;
+                    updateAllHUD();
+                }
+            }
+
+            requestAnimationFrame(mainLoop);
+        }
+
+        // --- DOM BINDINGS ---
+        document.addEventListener('DOMContentLoaded', () => {
+            document.querySelectorAll('.diff-btn').forEach(btn => {
+                btn.onclick = () => {
+                    AudioEngine.click();
+                    state.difficulty = btn.dataset.diff;
+                    document.querySelectorAll('.diff-btn').forEach(b => {
+                        const active = b.dataset.diff === state.difficulty;
+                        b.className = `diff-btn p-3 rounded-xl border text-left transition ${
+                            active ? 'bg-cyan-500/15 border-cyan-400' : 'bg-slate-900 border-slate-800 hover:border-cyan-500/50'
+                        }`;
+                    });
+                };
+            });
+
+            const toggleAudioUI = () => {
+                AudioEngine.enabled = !AudioEngine.enabled;
+                if (AudioEngine.enabled) AudioEngine.click();
+                document.getElementById('menu-audio-label').textContent = `AUDIO: ${AudioEngine.enabled ? 'ON' : 'OFF'}`;
+                document.getElementById('btn-hud-audio').textContent = `SFX: ${AudioEngine.enabled ? 'ON' : 'OFF'}`;
+            };
+            document.getElementById('btn-menu-audio').onclick = toggleAudioUI;
+            document.getElementById('btn-hud-audio').onclick = toggleAudioUI;
+
+            document.getElementById('btn-start-season').onclick = () => {
+                AudioEngine.click();
+                initNewSeason();
+            };
+            document.getElementById('btn-menu-rules').onclick = () => openRuleBook(0);
+            document.getElementById('btn-return-menu').onclick = () => {
+                AudioEngine.click();
+                returnToMainMenu();
+            };
+            document.getElementById('btn-gameover-menu').onclick = () => {
+                AudioEngine.click();
+                returnToMainMenu();
+            };
+
+            document.getElementById('btn-select-all').onclick = () => { AudioEngine.click(); state.selectedAllyIdx = -1; updateAllHUD(); };
+            document.getElementById('btn-floating-all').onclick = () => { AudioEngine.click(); state.selectedAllyIdx = -1; updateAllHUD(); };
+
+            document.querySelectorAll('.stance-btn').forEach(btn => {
+                btn.onclick = () => setSquadStance(btn.dataset.stance);
+            });
+
+            // Pause Buttons
+            document.getElementById('btn-pause-match').onclick = toggleMatchPause;
+            document.getElementById('btn-resume-pause').onclick = toggleMatchPause;
+
+            // Counter-Audit Buttons
+            document.getElementById('btn-wipe-logs').onclick = advanceCounterAuditWipe;
+            document.getElementById('btn-bribe-audit').onclick = () => {
+                if (!state.counterAuditActive) return;
+                if (state.cash < 5000 || state.timeoutCharges < 1) {
+                    return showToast('CANNOT BRIBE', 'Requires $5,000 Funds AND 1 Timeout Charge!', 'border-rose-500');
+                }
+                state.cash -= 5000;
+                state.timeoutCharges -= 1;
+                state.suspicion = 50;
+                state.counterAuditActive = false;
+                document.getElementById('counter-audit-overlay').classList.add('hidden');
+                AudioEngine.capture();
+                showToast('AUDIT SCRAMBLED', 'Paid $5,000 + 1 Timeout to corrupt the rival telemetry packet!', 'border-amber-400');
+                updateAllHUD();
+            };
+
+            // Tactical Timeout
+            document.getElementById('btn-timeout').onclick = () => {
+                if (!state.inBattle || state.paused || state.timeoutActive || state.counterAuditActive) return;
+                if (state.timeoutCharges <= 0) return showToast('NO TIMEOUTS LEFT', 'You have used both Tactical Timeouts this match.', 'border-amber-500');
+                AudioEngine.click();
+                state.timeoutCharges -= 1;
+                state.timeoutActive = true;
+                state.allies.forEach(a => {
+                    a.profile.tiredness = Math.max(0, a.profile.tiredness - 45);
+                    recalcAllyStats(a);
+                });
+                document.getElementById('timeout-overlay').classList.remove('hidden');
+                addBattleLog('TIMEOUT', 'Tactical Timeout called! Squad Tiredness reduced by 45%.', 'text-amber-300');
+                updateAllHUD();
+            };
+
+            document.getElementById('btn-resume-timeout').onclick = () => {
+                AudioEngine.click();
+                state.timeoutActive = false;
+                document.getElementById('timeout-overlay').classList.add('hidden');
+            };
+
+            // Call BS Modal
+            document.getElementById('btn-call-bs').onclick = openBsModal;
+            document.getElementById('btn-close-bs').onclick = () => { document.getElementById('bs-modal').classList.add('hidden'); state.paused = false; };
+            document.getElementById('btn-cancel-bs').onclick = () => { document.getElementById('bs-modal').classList.add('hidden'); state.paused = false; };
+            document.getElementById('btn-submit-bs').onclick = submitBsCharge;
+
+            // Rule Book Modal
+            document.getElementById('btn-open-rules').onclick = () => openRuleBook(0);
+            document.getElementById('btn-close-rules').onclick = () => {
+                document.getElementById('rules-modal').classList.add('hidden');
+                if (state.inBattle && document.getElementById('pause-overlay').classList.contains('hidden')) {
+                    state.paused = false;
+                }
+            };
+            document.querySelectorAll('.rule-tab-btn').forEach(btn => {
+                btn.onclick = () => {
+                    state.ruleTab = Number(btn.dataset.ruleTab);
+                    renderRuleTab();
+                };
+            });
+
+            // HQ Tabs & Next Round
+            document.querySelectorAll('.hq-tab-btn').forEach(btn => {
+                btn.onclick = () => {
+                    AudioEngine.click();
+                    state.hqTab = btn.dataset.hqTab;
+                    renderHqTab();
+                };
+            });
+            document.getElementById('btn-start-next-round').onclick = () => {
+                AudioEngine.click();
+                startMatchRound();
+            };
+
+            // Deck Inspector Modal
+            document.getElementById('btn-inspect-deck').onclick = () => {
+                AudioEngine.click();
+                const body = document.getElementById('deck-modal-body');
+                body.innerHTML = `
+                    <div class="grid grid-cols-3 gap-2 mb-3 text-center font-mono-tech">
+                        <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
+                            <div class="text-[10px] text-slate-400">TOTAL DECK</div>
+                            <div class="text-sm font-bold text-white">${state.deck.length}</div>
+                        </div>
+                        <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
+                            <div class="text-[10px] text-slate-400">DRAW PILE</div>
+                            <div class="text-sm font-bold text-cyan-300">${state.drawPile.length}</div>
+                        </div>
+                        <div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
+                            <div class="text-[10px] text-slate-400">DISCARD</div>
+                            <div class="text-sm font-bold text-amber-300">${state.discardPile.length}</div>
+                        </div>
+                    </div>
+                    <div class="space-y-1.5">
+                        ${state.deck.map(cid => {
+                            const c = ALL_CARD_MAP[cid];
+                            if (!c) return '';
+                            return `
+                                <div class="p-2 rounded-lg border ${c.isIllegal ? 'illegal-card' : 'bg-slate-950 border-slate-800'} flex items-center justify-between gap-2">
+                                    <div>
+                                        <div class="font-bold ${c.isIllegal ? 'text-rose-300 font-mono-tech' : 'text-cyan-300'}">${c.name}</div>
+                                        <div class="text-[11px] text-slate-400">${c.desc}</div>
+                                    </div>
+                                    <span class="text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-slate-900 text-slate-300 shrink-0">${c.isIllegal ? 'ILLEGAL' : 'LEGAL'}</span>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                `;
+                document.getElementById('deck-modal').classList.remove('hidden');
+            };
+            document.getElementById('btn-close-deck').onclick = () => {
+                document.getElementById('deck-modal').classList.add('hidden');
+            };
+
+            // Restart Season
+            document.getElementById('btn-restart-game').onclick = () => {
+                document.getElementById('gameover-modal').classList.add('hidden');
+                initNewSeason();
+            };
+
+            setupArenaMouseControls();
+            setupKeyboardHotkeys();
+            requestAnimationFrame(mainLoop);
+        });
