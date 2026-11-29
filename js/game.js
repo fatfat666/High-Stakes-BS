@@ -375,7 +375,7 @@ const ILLEGAL_CARDS = [
         isIllegal: true,
         cost: 8200,
         heatGain: 35,
-        desc: 'ILLEGAL (+35% Heat): Masks your squad's ID packets so Rival Siege Towers and the Rival Core cannot target your players for 6.0s.',
+        desc: "ILLEGAL (+35% Heat): Masks your squad's ID packets so Rival Siege Towers and the Rival Core cannot target your players for 6.0s.",
         play: (st) => {
             st.buffs.towerSpoof = 6.0;
             st.allies.forEach(a => {
