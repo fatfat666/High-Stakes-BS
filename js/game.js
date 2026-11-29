@@ -1,5 +1,5 @@
 /* ============================================================================
-           HIGH STAKES BS: CYBER-LEAGUE MANAGER (v0.9a)
+           HIGH STAKES BS: CYBER-LEAGUE MANAGER (v0.9b)
            2-Lane MOBA Tactical Esports Management & Fraud Detection Engine
         ============================================================================ */
 
@@ -149,6 +149,14 @@
                     { x: 0.50, y: 0.23 },
                     { x: 0.50, y: 0.50 },
                     { x: 0.50, y: 0.77 }
+                ],
+                stealthBushes: [
+                    { id: 'B1', x: 0.39, y: 0.14, w: 0.08, h: 0.07 },
+                    { id: 'B2', x: 0.55, y: 0.27, w: 0.08, h: 0.07 },
+                    { id: 'B3', x: 0.39, y: 0.79, w: 0.08, h: 0.07 },
+                    { id: 'B4', x: 0.55, y: 0.66, w: 0.08, h: 0.07 },
+                    { id: 'B5', x: 0.45, y: 0.42, w: 0.04, h: 0.06 },
+                    { id: 'B6', x: 0.51, y: 0.52, w: 0.04, h: 0.06 }
                 ]
             },
             {
@@ -179,6 +187,14 @@
                     { x: 0.50, y: 0.23 },
                     { x: 0.50, y: 0.50 },
                     { x: 0.50, y: 0.77 }
+                ],
+                stealthBushes: [
+                    { id: 'B1', x: 0.35, y: 0.14, w: 0.08, h: 0.07 },
+                    { id: 'B2', x: 0.57, y: 0.27, w: 0.08, h: 0.07 },
+                    { id: 'B3', x: 0.35, y: 0.79, w: 0.08, h: 0.07 },
+                    { id: 'B4', x: 0.57, y: 0.66, w: 0.08, h: 0.07 },
+                    { id: 'B5', x: 0.33, y: 0.46, w: 0.05, h: 0.08 },
+                    { id: 'B6', x: 0.62, y: 0.46, w: 0.05, h: 0.08 }
                 ]
             }
         ];
@@ -384,88 +400,119 @@
                     });
                     addBattleLog('SHOT-CALL', 'DAEMON CONTEST! Entire squad converging on center boss pit!', 'text-purple-300');
                 }
+            },
+            {
+                id: 'hidden_ambush',
+                name: 'HIDDEN AMBUSH',
+                isIllegal: false,
+                cost: 4600,
+                heat: 0,
+                desc: 'Hides selected unit in a nearby bush for 7s; ambushes enemies in bush radius (+45% DMG & +40% Crit).',
+                play: (st) => {
+                    const bushes = st.stealthBushes || [];
+                    if (!bushes.length) return;
+                    const unit = (st.selectedAllyIdx >= 0 && st.allies[st.selectedAllyIdx] && st.allies[st.selectedAllyIdx].hp > 0)
+                        ? st.allies[st.selectedAllyIdx]
+                        : st.allies.find(a => a.hp > 0);
+                    if (!unit) return;
+
+                    let best = bushes[0];
+                    let bestD = Infinity;
+                    bushes.forEach(b => {
+                        const cx = b.x + b.w * 0.5;
+                        const cy = b.y + b.h * 0.5;
+                        const d = Math.hypot(cx - unit.x, cy - unit.y);
+                        if (d < bestD) { bestD = d; best = b; }
+                    });
+
+                    unit.targetX = best.x + best.w * 0.5;
+                    unit.targetY = best.y + best.h * 0.5;
+                    unit.focusEnemyIdx = null;
+                    unit.focusTowerId = null;
+                    unit.ambushBushId = best.id;
+                    unit.ambushTimer = 7.0;
+                    unit.ambushRadius = 0.16;
+                    unit.ambushStrikeReady = false;
+                    unit.speedBoostTimer = Math.max(unit.speedBoostTimer || 0, 2.2);
+                    addBattleLog('SHOT-CALL', `HIDDEN AMBUSH! ${unit.name} sneaking into bush ${best.id} (7.0s stealth).`, 'text-emerald-300');
+                }
             }
         ];
 
         const ILLEGAL_CARDS = [
             {
-                id: 'kernel_aim',
-                name: 'KERNEL_AIM.EXE',
-                isIllegal: true,
-                riskLabel: 'MED RISK',
-                cost: 9500,
-                heat: 28,
-                desc: 'ILLEGAL: +85% Damage & 100% Critical Hits for 6.5s.',
-                play: (st) => {
-                    st.buffs.illAim = Math.max(st.buffs.illAim, 6.5);
-                    addBattleLog('EXPLOIT', 'KERNEL_AIM.EXE injected (+85% DMG & guaranteed Crits)!', 'text-rose-400');
-                }
-            },
-            {
-                id: 'lag_switch',
-                name: 'LAG_SWITCH.SYS',
+                id: 'teleport_flank',
+                name: 'TELEPORT_FLANK.EXE',
                 isIllegal: true,
                 riskLabel: 'HIGH RISK',
-                cost: 11000,
-                heat: 35,
-                desc: 'ILLEGAL: Freezes all enemy units in packet-loss stasis for 4.0s.',
-                play: (st) => {
-                    st.enemies.forEach(e => {
-                        if (e.hp > 0) e.stunTimer = Math.max(e.stunTimer, 4.0);
-                    });
-                    addBattleLog('EXPLOIT', 'LAG_SWITCH.SYS flooded rival router (4s Freeze)!', 'text-rose-400');
-                }
-            },
-            {
-                id: 'ghost_spoof',
-                name: 'GHOST_SPOOF.DLL',
-                isIllegal: true,
-                riskLabel: 'MED RISK',
-                cost: 10500,
+                cost: 9800,
                 heat: 30,
-                desc: 'ILLEGAL: Allies turn untargetable (95% dodge) & regen +65 HP/s for 5.5s.',
+                desc: 'ILLEGAL: Warps selected unit (or entire living squad) behind enemy backline in their assigned lane.',
                 play: (st) => {
-                    st.buffs.illGhost = Math.max(st.buffs.illGhost, 5.5);
-                    addBattleLog('EXPLOIT', 'GHOST_SPOOF.DLL masked ally hitboxes & regened +65 HP/s!', 'text-rose-400');
+                    const targets = (st.selectedAllyIdx >= 0 && st.allies[st.selectedAllyIdx] && st.allies[st.selectedAllyIdx].hp > 0)
+                        ? [st.allies[st.selectedAllyIdx]]
+                        : st.allies.filter(a => a.hp > 0);
+                    targets.forEach((a, i) => {
+                        a.x = 0.78;
+                        a.y = a.assignedLane === 'TOP' ? 0.23 + (i % 2) * 0.03 : 0.77 - (i % 2) * 0.03;
+                        a.targetX = null;
+                        a.targetY = null;
+                        a.ambushTimer = 0;
+                        spawnParticles(a.x, a.y, '#f43f5e', 14);
+                        spawnFloatingText(a.x, a.y - 0.03, 'WARP FLANK!', '#fb7185');
+                    });
+                    addBattleLog('EXPLOIT', 'TELEPORT_FLANK.EXE warped squad behind enemy backline!', 'text-rose-400');
                 }
             },
             {
-                id: 'stim_inject',
-                name: 'STIM_INJECT.BIN',
+                id: 'minion_hijack',
+                name: 'MINION_HIJACK.SYS',
                 isIllegal: true,
-                riskLabel: 'LOW RISK',
-                cost: 8500,
-                heat: 22,
-                desc: 'ILLEGAL: Wipes 100% Tiredness & grants +60% Move/Fire Speed for 8s.',
+                riskLabel: 'MED RISK',
+                cost: 9200,
+                heat: 25,
+                desc: 'ILLEGAL: Flips active rival Cyber-Minions to your team & locks onto enemy Siege Towers.',
                 play: (st) => {
-                    st.allies.forEach(a => { a.tiredness = 0; recalcAllyStats(a); });
-                    st.buffs.illStim = Math.max(st.buffs.illStim, 8.0);
-                    addBattleLog('EXPLOIT', 'STIM_INJECT.BIN wiped 100% Tiredness (+60% SPD/Fire Rate)!', 'text-rose-400');
-                }
-            },
-            {
-                id: 'chrono_desync',
-                name: 'CHRONO_DESYNC.ROM',
-                isIllegal: true,
-                riskLabel: 'HIGH RISK',
-                cost: 13500,
-                heat: 38,
-                desc: 'ILLEGAL: Instantly revives all downed allies at 100% HP & restores +150 HP to squad.',
-                play: (st) => {
-                    st.allies.forEach((a, idx) => {
-                        const isTop = idx % 2 === 0;
-                        const laneY = isTop ? 0.20 + (idx * 0.04) : 0.74 + ((idx - 1) * 0.04);
-                        if (a.hp <= 0) {
-                            a.hp = a.maxHp;
-                            a.x = 0.11;
-                            a.y = laneY;
-                            a.respawnTimer = 0;
-                            a.stunTimer = 0;
-                        } else {
-                            a.hp = Math.min(a.maxHp, a.hp + 150);
+                    let count = 0;
+                    st.minions.forEach(m => {
+                        if (m.team === -1 && m.hp > 0) {
+                            m.team = 1;
+                            m.focusTowerId = null;
+                            count++;
+                            spawnParticles(m.x, m.y, '#22d3ee', 8);
+                            spawnFloatingText(m.x, m.y - 0.025, 'HIJACKED!', '#22d3ee');
                         }
                     });
-                    addBattleLog('EXPLOIT', 'CHRONO_DESYNC.ROM bypassed revive timers & restored squad HP!', 'text-rose-400');
+                    addBattleLog('EXPLOIT', `MINION_HIJACK.SYS converted ${count} rival Cyber-Minions onto enemy Siege Towers!`, 'text-rose-400');
+                }
+            },
+            {
+                id: 'tower_spoof',
+                name: 'TOWER_SPOOF.DLL',
+                isIllegal: true,
+                riskLabel: 'HIGH RISK',
+                cost: 8200,
+                heat: 35,
+                desc: 'ILLEGAL: Rival Siege Towers & Rival Core skip ally units during target acquisition for 6.0s.',
+                play: (st) => {
+                    st.buffs.towerSpoof = 6.0;
+                    addBattleLog('EXPLOIT', 'TOWER_SPOOF.DLL masked ally signatures from Rival Towers & Core (6.0s)!', 'text-rose-400');
+                }
+            },
+            {
+                id: 'hive_mind_sync',
+                name: 'HIVE_MIND_SYNC.BIN',
+                isIllegal: true,
+                riskLabel: 'MED RISK',
+                cost: 10800,
+                heat: 28,
+                desc: 'ILLEGAL: Locks all 4 allies onto lowest-HP rival target with zero attack delay for 5.0s.',
+                play: (st) => {
+                    st.buffs.hiveMind = 5.0;
+                    st.allies.forEach(a => {
+                        if (a.hp > 0) a.attackTimer = 0;
+                    });
+                    addBattleLog('EXPLOIT', 'HIVE_MIND_SYNC.BIN locked squad onto lowest-HP target & spiked APM stream!', 'text-rose-400');
                 }
             }
         ];
@@ -569,6 +616,7 @@
             minionWaveTimer: 3.0,
             speedPads: [],
             medStations: [],
+            stealthBushes: [],
             allies: [],
             enemies: [],
             projectiles: [],
@@ -576,7 +624,7 @@
             floatingTexts: [],
             railgunBeams: [],
             logs: [],
-            buffs: { overclock: 0, killbox: 0, smoke: 0, illAim: 0, illGhost: 0, illStim: 0, daemonOverdrive: 0 },
+            buffs: { overclock: 0, killbox: 0, smoke: 0, illAim: 0, illGhost: 0, illStim: 0, daemonOverdrive: 0, towerSpoof: 0, hiveMind: 0 },
 
             // Neutral Jungle Boss (Overlord Daemon)
             daemonBoss: null,
@@ -769,7 +817,7 @@
             state.floatingTexts = [];
             state.railgunBeams = [];
             state.logs = [];
-            state.buffs = { overclock: 0, killbox: 0, smoke: 0, illAim: 0, illGhost: 0, illStim: 0, daemonOverdrive: 0 };
+            state.buffs = { overclock: 0, killbox: 0, smoke: 0, illAim: 0, illGhost: 0, illStim: 0, daemonOverdrive: 0, towerSpoof: 0, hiveMind: 0 };
             state.daemonBoss = null;
             state.daemonSpawned = false;
 
@@ -803,6 +851,7 @@
             state.minionWaveTimer = 2.0;
             state.speedPads = mapTpl.speedPads.map(p => ({ ...p }));
             state.medStations = mapTpl.medStations.map(m => ({ ...m, active: true, respawnTimer: 0 }));
+            state.stealthBushes = (mapTpl.stealthBushes || []).map(b => ({ ...b }));
 
             // Deploy exact contracted roster count (1 to 4) split across Top & Bottom Lanes
             state.allies = state.roster.map((player, idx) => {
@@ -1127,8 +1176,36 @@
             return { x: goalX, y: goalY };
         }
 
+        // --- STEALTH BUSH VISIBILITY & CONTAINMENT HELPERS ---
+        function getUnitBush(unit) {
+            if (!unit || unit.hp <= 0) return null;
+            const bushes = state.stealthBushes || [];
+            for (let i = 0; i < bushes.length; i++) {
+                const b = bushes[i];
+                if (unit.x >= b.x && unit.x <= b.x + b.w && unit.y >= b.y && unit.y <= b.y + b.h) {
+                    return b;
+                }
+            }
+            return null;
+        }
+
+        function isUnitHiddenInBush(unit) {
+            const bush = getUnitBush(unit);
+            if (!bush || (unit.bushRevealTimer || 0) > 0) return false;
+            const foes = unit.isAlly ? state.enemies : state.allies;
+            for (let i = 0; i < foes.length; i++) {
+                const f = foes[i];
+                if (f.hp > 0) {
+                    const fBush = getUnitBush(f);
+                    if (fBush && fBush.id === bush.id) return false;
+                }
+            }
+            return true;
+        }
+
         // --- FOG OF WAR VISIBILITY CHECK (HIGH-STAKES UNDERGROUND) ---
         function isEnemyVisibleInFog(enemy) {
+            if (isUnitHiddenInBush(enemy)) return false;
             if (state.difficulty !== 'underground') return true;
             const eInTop = enemy.y < 0.50;
             // Check ally units, standing ally towers, or ally minions in same lane or within vision radius
@@ -1302,6 +1379,7 @@
                 const oppMinions = state.minions.filter(o => o.team !== m.team && o.hp > 0);
                 const oppUnits = isAllyM ? state.enemies : state.allies;
                 const oppTowers = state.towers.filter(t => t.team !== m.team && t.hp > 0 && t.lane === m.lane);
+                const allOppTowers = oppTowers.length > 0 ? oppTowers : state.towers.filter(t => t.team !== m.team && t.hp > 0);
                 const oppCore = state.cores.find(c => c.team !== m.team && c.hp > 0 && isCoreExposed(c.team));
 
                 let target = findNearestTarget(m, oppMinions);
@@ -1309,8 +1387,8 @@
                     const unitCand = findNearestTarget(m, oppUnits);
                     if (unitCand && Math.hypot(unitCand.x - m.x, unitCand.y - m.y) <= 0.16) {
                         target = unitCand;
-                    } else if (oppTowers.length > 0) {
-                        target = oppTowers[0];
+                    } else if (allOppTowers.length > 0) {
+                        target = allOppTowers[0];
                     } else if (oppCore) {
                         target = oppCore;
                     }
@@ -1368,9 +1446,10 @@
                     if (tower.turretCd <= 0) {
                         const allyMinions = state.minions.filter(m => m.team === 1 && m.hp > 0);
                         const mTarget = findNearestTarget(tower, allyMinions);
+                        const validAllies = state.buffs.towerSpoof > 0 ? [] : state.allies.filter(a => !isUnitHiddenInBush(a));
                         const target = (mTarget && Math.hypot(mTarget.x - tower.x, mTarget.y - tower.y) <= 0.17)
                             ? mTarget
-                            : findNearestTarget(tower, state.allies);
+                            : findNearestTarget(tower, validAllies);
                         if (target && Math.hypot(target.x - tower.x, target.y - tower.y) <= 0.17) {
                             tower.turretCd = 1.55;
                             const dist = Math.max(0.001, Math.hypot(target.x - tower.x, target.y - tower.y));
@@ -1390,9 +1469,11 @@
                 if (core.hp <= 0 || !isCoreExposed(core.team)) return;
                 core.turretCd -= dt;
                 if (core.turretCd <= 0) {
+                    const visibleEnemies = state.enemies.filter(e => !isUnitHiddenInBush(e));
+                    const targetableAllies = state.buffs.towerSpoof > 0 ? [] : state.allies.filter(a => !isUnitHiddenInBush(a));
                     const foes = core.team === 1
-                        ? [...state.minions.filter(m => m.team === -1 && m.hp > 0), ...state.enemies]
-                        : [...state.minions.filter(m => m.team === 1 && m.hp > 0), ...state.allies];
+                        ? [...state.minions.filter(m => m.team === -1 && m.hp > 0), ...visibleEnemies]
+                        : [...state.minions.filter(m => m.team === 1 && m.hp > 0), ...targetableAllies];
                     const target = findNearestTarget(core, foes);
                     if (target && Math.hypot(target.x - core.x, target.y - core.y) <= 0.19) {
                         core.turretCd = 1.25;
@@ -1452,6 +1533,15 @@
                 if (ally.aegisTimer > 0) ally.aegisTimer -= dt;
                 if (ally.speedBoostTimer > 0) ally.speedBoostTimer -= dt;
                 if (ally.slowTimer > 0) ally.slowTimer -= dt;
+                if (ally.bushRevealTimer > 0) ally.bushRevealTimer -= dt;
+
+                // Track damage interruption for HIDDEN AMBUSH
+                if (ally.ambushTimer > 0 && ally.lastTickHp !== undefined && ally.hp < ally.lastTickHp - 0.5) {
+                    ally.ambushTimer = 0;
+                    ally.ambushBushId = null;
+                    spawnFloatingText(ally.x, ally.y - 0.03, 'AMBUSH BROKEN!', '#fbbf24');
+                }
+                ally.lastTickHp = ally.hp;
 
                 state.speedPads.forEach(pad => {
                     if (Math.hypot(ally.x - pad.x, ally.y - pad.y) <= pad.r) {
@@ -1545,7 +1635,7 @@
                             goalY = laneY;
                         }
                     } else if (ally.stance === 'ATTACK') {
-                        const nearest = findNearestTarget(ally, state.enemies);
+                        const nearest = findNearestTarget(ally, state.enemies.filter(e => !isUnitHiddenInBush(e)));
                         if (nearest && Math.hypot(nearest.x - ally.x, nearest.y - ally.y) < 0.36) {
                             if (Math.hypot(nearest.x - ally.x, nearest.y - ally.y) > ally.range * 0.85) {
                                 goalX = nearest.x;
@@ -1566,13 +1656,69 @@
                 const routed = getLaneRoutedWaypoint(ally, goalX, goalY);
                 moveUnitWithObstacles(ally, routed.x, routed.y, curSpeed * dt);
 
+                // HIVE_MIND_SYNC.BIN: zero attack delay
+                if (state.buffs.hiveMind > 0) {
+                    ally.attackTimer = 0;
+                }
+
+                // HIDDEN AMBUSH state machine inside bush
+                const currentBush = getUnitBush(ally);
+                let holdingFireForAmbush = false;
+                if (ally.ambushTimer > 0) {
+                    if (currentBush) {
+                        // Interrupted if an enemy enters the same bush
+                        if (!isUnitHiddenInBush(ally)) {
+                            ally.ambushTimer = 0;
+                            ally.ambushBushId = null;
+                            spawnFloatingText(ally.x, ally.y - 0.03, 'SPOTTED IN BUSH!', '#fb7185');
+                        } else {
+                            ally.ambushTimer -= dt;
+                            if (ally.ambushTimer <= 0) {
+                                ally.ambushTimer = 0;
+                                ally.ambushBushId = null;
+                            } else {
+                                const bushCx = currentBush.x + currentBush.w * 0.5;
+                                const bushCy = currentBush.y + currentBush.h * 0.5;
+                                const rad = ally.ambushRadius || 0.16;
+                                const ambushVictim = state.enemies.find(e => e.hp > 0 && Math.hypot(e.x - bushCx, e.y - bushCy) <= rad);
+                                if (ambushVictim && Math.hypot(ambushVictim.x - ally.x, ambushVictim.y - ally.y) <= ally.range * 1.15) {
+                                    ally.ambushStrikeReady = true;
+                                    ally.ambushTimer = 0;
+                                    ally.ambushBushId = null;
+                                    ally.attackTimer = 0;
+                                } else {
+                                    holdingFireForAmbush = true;
+                                }
+                            }
+                        }
+                    } else if (ally.targetX === null && ally.targetY === null) {
+                        // Unit moved out of bush
+                        ally.ambushTimer = 0;
+                        ally.ambushBushId = null;
+                    }
+                }
+
                 let fireMult = 1.0;
                 if (state.buffs.overclock > 0) fireMult += 0.30;
                 if (state.buffs.illStim > 0) fireMult += 0.60;
                 ally.attackTimer -= dt * fireMult;
 
-                if (ally.attackTimer <= 0) {
+                if (ally.attackTimer <= 0 && !holdingFireForAmbush) {
                     let target = null;
+                    const visibleEnemies = state.enemies.filter(e => !isUnitHiddenInBush(e));
+
+                    // HIVE_MIND_SYNC.BIN: lock all 4 allies onto lowest-HP rival target
+                    if (state.buffs.hiveMind > 0) {
+                        let lowest = null;
+                        let lowestHp = Infinity;
+                        state.enemies.forEach(e => {
+                            if (e.hp > 0 && Math.hypot(e.x - ally.x, e.y - ally.y) <= ally.range * 1.25 && e.hp < lowestHp) {
+                                lowestHp = e.hp;
+                                lowest = e;
+                            }
+                        });
+                        if (lowest) target = lowest;
+                    }
                     if (ally.focusEnemyIdx !== null && state.enemies[ally.focusEnemyIdx] && state.enemies[ally.focusEnemyIdx].hp > 0) {
                         const fTarget = state.enemies[ally.focusEnemyIdx];
                         if (Math.hypot(fTarget.x - ally.x, fTarget.y - ally.y) <= ally.range) {
@@ -1586,7 +1732,7 @@
                         }
                     }
                     if (!target) {
-                        const cand = findNearestTarget(ally, state.enemies);
+                        const cand = findNearestTarget(ally, visibleEnemies);
                         if (cand && Math.hypot(cand.x - ally.x, cand.y - ally.y) <= ally.range) {
                             target = cand;
                         }
@@ -1673,13 +1819,31 @@
                 if (enemy.speedBoostTimer > 0) speedMult += 0.45;
                 if (enemy.slowTimer > 0) speedMult *= 0.60;
 
-                const nearestAlly = findNearestTarget(enemy, state.allies);
+                if (enemy.bushRevealTimer > 0) enemy.bushRevealTimer -= dt;
+                const detectableAllies = enemy.cheat === 'WALLHACK'
+                    ? state.allies
+                    : state.allies.filter(a => !isUnitHiddenInBush(a));
+                const nearestAlly = findNearestTarget(enemy, detectableAllies);
                 const allyTowers = state.towers.filter(t => t.team === 1 && t.hp > 0);
                 const allyCore = state.cores.find(c => c.team === 1 && c.hp > 0 && isCoreExposed(1));
                 const laneObj = allyTowers.find(t => t.lane === enemy.assignedLane) || allyTowers[0] || allyCore;
 
                 let goalX = 0.22;
                 let goalY = enemy.assignedLane === 'TOP' ? 0.23 : 0.77;
+
+                // Rival AI tactical bush ambush when no allies are immediately spotted
+                const laneBushes = (state.stealthBushes || []).filter(b =>
+                    enemy.assignedLane === 'TOP' ? (b.y + b.h * 0.5) < 0.45 : (b.y + b.h * 0.5) > 0.55
+                );
+                if (!nearestAlly && laneBushes.length > 0 && (enemy.idx === 1 || enemy.idx === 2) && state.matchTime < 82) {
+                    const ambushBush = laneBushes[enemy.idx % laneBushes.length];
+                    const bx = ambushBush.x + ambushBush.w * 0.5;
+                    const by = ambushBush.y + ambushBush.h * 0.5;
+                    if (Math.hypot(bx - enemy.x, by - enemy.y) < 0.26) {
+                        goalX = bx;
+                        goalY = by;
+                    }
+                }
 
                 if (nearestAlly && Math.hypot(nearestAlly.x - enemy.x, nearestAlly.y - enemy.y) < 0.32) {
                     if (Math.hypot(nearestAlly.x - enemy.x, nearestAlly.y - enemy.y) > enemy.range * 0.82) {
@@ -1988,6 +2152,12 @@
                     dmg *= 1.85;
                     critChance = 1.0;
                 }
+                if (attacker.ambushStrikeReady) {
+                    dmg *= 1.45;
+                    critChance = Math.min(1.0, critChance + 0.40);
+                    attacker.ambushStrikeReady = false;
+                    spawnFloatingText(attacker.x, attacker.y - 0.035, 'AMBUSH! +45% DMG', '#34d399');
+                }
                 if (Math.random() < critChance) {
                     dmg *= 1.5;
                     isCrit = true;
@@ -1998,6 +2168,10 @@
                     dmg *= 1.35;
                     isCrit = true;
                 }
+            }
+
+            if (getUnitBush(attacker)) {
+                attacker.bushRevealTimer = 1.35;
             }
 
             state.projectiles.push({
@@ -2981,7 +3155,9 @@
                     { src: state.directives, key: 'daemonContest', label: 'DAEMON RALLY', cls: 'bg-purple-950/90 border-purple-400 text-purple-200' },
                     { src: state.buffs, key: 'illAim', label: 'KERNEL_AIM', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' },
                     { src: state.buffs, key: 'illGhost', label: 'GHOST_SPOOF', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' },
-                    { src: state.buffs, key: 'illStim', label: 'STIM_INJECT', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' }
+                    { src: state.buffs, key: 'illStim', label: 'STIM_INJECT', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' },
+                    { src: state.buffs, key: 'towerSpoof', label: 'TOWER_SPOOF', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' },
+                    { src: state.buffs, key: 'hiveMind', label: 'HIVE_MIND', cls: 'bg-rose-950/90 border-rose-500 text-rose-200' }
                 ];
                 buffBar.innerHTML = buffDefs
                     .filter(b => b.src[b.key] > 0)
@@ -3385,6 +3561,24 @@
                 ctx.fillRect(mx - barW / 2, my - 10, barW * hpPct, barH);
             });
 
+            // Stealth Bushes (Cyber-Foliage)
+            (state.stealthBushes || []).forEach(b => {
+                const bx = b.x * W, by = b.y * H, bw = b.w * W, bh = b.h * H;
+                ctx.save();
+                ctx.fillStyle = 'rgba(16, 185, 129, 0.16)';
+                ctx.fillRect(bx, by, bw, bh);
+                ctx.strokeStyle = 'rgba(16, 185, 129, 0.72)';
+                ctx.setLineDash([4, 3]);
+                ctx.lineWidth = 1.4;
+                ctx.strokeRect(bx, by, bw, bh);
+                ctx.setLineDash([]);
+                ctx.fillStyle = 'rgba(110, 231, 183, 0.75)';
+                ctx.font = '700 8px "JetBrains Mono"';
+                ctx.textAlign = 'center';
+                ctx.fillText('BUSH', bx + bw * 0.5, by + bh * 0.5 + 3);
+                ctx.restore();
+            });
+
             // Speed Pads
             state.speedPads.forEach(pad => {
                 const px = pad.x * W, py = pad.y * H, pr = pad.r * Math.min(W, H);
@@ -3628,8 +3822,20 @@
                     ctx.restore();
                 }
 
+                const allyHidden = isUnitHiddenInBush(u);
+                if (allyHidden) {
+                    ctx.save();
+                    ctx.globalAlpha = 0.42;
+                }
                 drawClassHull(ctx, ux, uy, u.cls, '#0284c7', '#e0f2fe', u.speedBoostTimer > 0);
                 drawUnitHealthBar(ctx, ux, uy, u.hp, u.maxHp, '#10b981', `[${idx + 1}] ${u.name}`);
+                if (allyHidden) {
+                    ctx.restore();
+                    ctx.fillStyle = '#34d399';
+                    ctx.font = '800 8px "JetBrains Mono"';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(u.ambushTimer > 0 ? `AMBUSH ${u.ambushTimer.toFixed(1)}s` : 'HIDDEN', ux, uy + 23);
+                }
             });
 
             // Draw Enemy Units (Respecting Fog of War on Underground Difficulty)
@@ -3770,7 +3976,7 @@
         // --- ANTI-CHEAT WAVEFORM TELEMETRY RENDERER ---
         function drawTelemetryWaveforms(timeSec) {
             const inspected = state.enemies[state.inspectedEnemyIdx];
-            const isAimbot = inspected && inspected.cheat === 'AIMBOT' && inspected.hp > 0;
+            const isAimbot = (inspected && inspected.cheat === 'AIMBOT' && inspected.hp > 0) || (state.buffs && state.buffs.hiveMind > 0);
             const isDmgHack = inspected && inspected.cheat === 'DMG_HACK' && inspected.hp > 0;
             const isWallhack = inspected && inspected.cheat === 'WALLHACK' && inspected.hp > 0;
 
@@ -3877,6 +4083,10 @@
                     u.targetY = Math.max(0.08, Math.min(0.92, ny));
                     u.focusEnemyIdx = null;
                     u.focusTowerId = null;
+                    if (u.ambushTimer > 0) {
+                        u.ambushTimer = 0;
+                        u.ambushBushId = null;
+                    }
                     updateAllHUD();
                 }
             });
